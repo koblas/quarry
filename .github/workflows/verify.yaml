@@ -3,12 +3,16 @@ name: verify
 # The same check script sessions run, on every pull request.
 #
 # - verify: .claude/scripts/verify.sh against the pull request's base commit: go build, the full
-#   covered test suite, the diff-coverage check, go test -race, golangci-lint, the not-built
-#   marks and test counts.
+#   covered test suite, the diff-coverage check, golangci-lint, the not-built marks and test
+#   counts. No race packages are passed: the race job runs that suite alongside.
 #   macOS, because quarry targets macOS 14+ and links DuckDB through cgo. Versions follow the
 #   pins: Go from go.mod, golangci-lint matching devenv. The diff-coverage check is the pipeline
 #   plugin's, from koblas/throughline checked out into .throughline at the release tag pinned
 #   below; bump every `ref: v…` together when the plugin releases.
+# - race: go test -race on every package, in parallel with verify rather than after it (it is the
+#   longest step). Its own setup-go cache key (the workflow file is in cache-dependency-path),
+#   because race-instrumented build output differs from verify's and both jobs would otherwise
+#   race to save the same key.
 # - not-built: every `(not built: #N)` mark in docs/product/ names an OPEN issue. It runs on every
 #   pull request, not only ones touching docs/product/: an issue closed elsewhere leaves its mark
 #   wrong, and the next pull request is where that shows. The script is the pipeline plugin's,
@@ -16,17 +20,23 @@ name: verify
 # - commit-lint: every non-merge commit in the pull request has a Conventional Commits subject
 #   (.claude/scripts/commit-lint.sh). Pull requests land as merge commits, so each commit
 #   subject reaches main as written.
+#
+# Pushes to main run verify and race too, so main saves the Go build cache (DuckDB's cgo build
+# included). A pull request can restore only its base branch's caches, never another pull
+# request's: without these runs every pull request builds from cold.
 
 on:
   pull_request:
+  push:
+    branches: [main]
 
 permissions:
   contents: read
   issues: read
 
 concurrency:
-  group: verify-${{ github.event.pull_request.number }}
-  cancel-in-progress: true
+  group: verify-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   verify:
@@ -44,7 +54,7 @@ jobs:
       - uses: actions/setup-go@v5
         with:
           go-version-file: go.mod
-      - uses: golangci/golangci-lint-action@v8
+      - uses: golangci/golangci-lint-action@v9
         with:
           version: v2.14.0
           install-only: true
@@ -52,9 +62,25 @@ jobs:
         env:
           TMPDIR: ${{ runner.temp }}
           GH_TOKEN: ${{ github.token }}
-        run: .claude/scripts/verify.sh "${{ github.event.pull_request.base.sha }}" ./...
+          START: ${{ github.event.pull_request.base.sha || github.event.before }}
+        run: .claude/scripts/verify.sh "$START"
+
+  race:
+    runs-on: macos-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache-dependency-path: |
+            go.sum
+            .github/workflows/verify.yaml
+      - name: go test -race
+        run: go test -count=1 -race ./...
 
   not-built:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -69,6 +95,7 @@ jobs:
         run: python3 .throughline/plugins/pipeline/scripts/not-built.py
 
   commit-lint:
+    if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
