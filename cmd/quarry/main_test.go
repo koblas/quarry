@@ -44,8 +44,11 @@ var realHome string
 // fails instead of reaching the real one, and fixes the local zone so every Taken time prints in EDT.
 func TestMain(m *testing.M) {
 	realHome, _ = os.UserHomeDir()
-	if err := os.Setenv("HOME", testHome); err != nil {
-		panic(err)
+	// The re-executed quarry mcp keeps the HOME its parent test gave it.
+	if os.Getenv(mcpPipeSubprocessEnv) != "1" {
+		if err := os.Setenv("HOME", testHome); err != nil {
+			panic(err)
+		}
 	}
 	time.Local = time.FixedZone("EDT", -4*60*60) //nolint:gosmopolitan // the Taken column prints the local zone
 	os.Exit(m.Run())
