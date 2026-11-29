@@ -43,6 +43,7 @@ func removingOpener(t *testing.T) duckstore.Option {
 }
 
 func Test_run_read_commands_refuse_when_there_is_no_store(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -68,9 +69,10 @@ func Test_run_read_commands_refuse_when_there_is_no_store(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -84,6 +86,7 @@ func Test_run_read_commands_refuse_when_there_is_no_store(t *testing.T) {
 }
 
 func Test_run_read_commands_refuse_a_bad_reporting_currency(t *testing.T) {
+	t.Parallel()
 	refusal := func(got string) func(string) string {
 		return func(string) string {
 			return "quarry: " + configShown + ": reporting.currency must be CAD, USD or native, got " + got + configFix + "\n"
@@ -117,10 +120,11 @@ func Test_run_read_commands_refuse_a_bad_reporting_currency(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeConfig(t, home, c.config+"\n")
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -130,10 +134,11 @@ func Test_run_read_commands_refuse_a_bad_reporting_currency(t *testing.T) {
 }
 
 func Test_run_status_refuses_a_store_built_by_another_version(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStoreFixture(t, home, phaseOneImportRunsDDL)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"status"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"status"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -145,12 +150,12 @@ func Test_run_status_refuses_a_store_built_by_another_version(t *testing.T) {
 // assertRefusesAnOlderStore runs command against a store built by format version 2 and asserts the rebuild refusal.
 func assertRefusesAnOlderStore(t *testing.T, command string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	writeStoreFixture(t, home, phaseOneImportRunsDDL+
 		"CREATE TABLE store_info (format_version INTEGER, quarry_version VARCHAR, built_at TIMESTAMP);"+
 		"INSERT INTO store_info VALUES (2, '0.2.0', TIMESTAMP '2026-09-27 14:30:05');")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{command})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{command})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -160,27 +165,32 @@ func assertRefusesAnOlderStore(t *testing.T, command string) {
 }
 
 func Test_run_spend_refuses_a_store_built_by_an_older_quarry(t *testing.T) {
+	t.Parallel()
 	assertRefusesAnOlderStore(t, "spend")
 }
 
 func Test_run_holdings_refuses_a_store_built_by_an_older_quarry(t *testing.T) {
+	t.Parallel()
 	assertRefusesAnOlderStore(t, "holdings")
 }
 
 func Test_run_networth_refuses_a_store_built_by_an_older_quarry(t *testing.T) {
+	t.Parallel()
 	assertRefusesAnOlderStore(t, "networth")
 }
 
 func Test_run_acb_refuses_a_store_built_by_an_older_quarry(t *testing.T) {
+	t.Parallel()
 	assertRefusesAnOlderStore(t, "acb")
 }
 
 func Test_run_status_refuses_a_store_whose_store_info_has_no_row(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStoreFixture(t, home, phaseOneImportRunsDDL+
 		"CREATE TABLE store_info (format_version INTEGER, quarry_version VARCHAR, built_at TIMESTAMP);")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"status"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"status"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -190,11 +200,12 @@ func Test_run_status_refuses_a_store_whose_store_info_has_no_row(t *testing.T) {
 }
 
 func Test_run_accounts_refuses_a_store_that_is_not_a_duckdb_file(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	require.NoError(t, os.MkdirAll(storeDirUnder(home), 0o700))
 	require.NoError(t, os.WriteFile(storePathUnder(home), []byte("not a database\n"), 0o600))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -204,11 +215,12 @@ func Test_run_accounts_refuses_a_store_that_is_not_a_duckdb_file(t *testing.T) {
 }
 
 func Test_run_status_refuses_a_store_removed_while_it_opens(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
-	env.NewReport = newReportFactory(removingOpener(t))
+	env := testEnvIn(home, &stdout, &stderr)
+	env.NewReport = newReportFactory(homeAt(home), removingOpener(t))
 
 	exitCode := runWith(context.Background(), []string{"status"}, env)
 
@@ -219,6 +231,7 @@ func Test_run_status_refuses_a_store_removed_while_it_opens(t *testing.T) {
 }
 
 func Test_run_read_commands_report_an_interrupt_during_the_open(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -241,12 +254,13 @@ func Test_run_read_commands_report_an_interrupt_during_the_open(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			syncAccountsFixture(t, home)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
 
-			exitCode, stdout, stderr := runCapture(ctx, c.args)
+			exitCode, stdout, stderr := runCaptureIn(ctx, home, c.args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -266,6 +280,7 @@ func editStore(t *testing.T, home, stmt string) {
 }
 
 func Test_run_read_commands_refuse_a_store_that_cannot_be_read(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		command    string
@@ -284,11 +299,12 @@ func Test_run_read_commands_refuse_a_store_that_cannot_be_read(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			syncAccountsFixture(t, home)
 			editStore(t, home, c.damage)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{c.command})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{c.command})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())

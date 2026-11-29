@@ -42,7 +42,7 @@ func syncCleanly(t *testing.T, home string, b *v9fixture.Builder) string {
 	t.Helper()
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	require.Empty(t, stderr.String())
@@ -50,7 +50,8 @@ func syncCleanly(t *testing.T, home string, b *v9fixture.Builder) string {
 }
 
 func Test_run_sync_imports_securities_and_their_prices(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -89,7 +90,8 @@ func Test_run_sync_imports_securities_and_their_prices(t *testing.T) {
 }
 
 func Test_run_sync_records_security_and_price_counts_in_import_runs(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -112,7 +114,8 @@ func Test_run_sync_records_security_and_price_counts_in_import_runs(t *testing.T
 }
 
 func Test_run_sync_imports_investment_transactions_with_named_actions(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -193,7 +196,7 @@ func Test_run_sync_imports_investment_transactions_with_named_actions(t *testing
 // withInvestments), then returns spend and cashflow output in text and JSON, and the investment_transactions row count.
 func syncThenReport(t *testing.T, withInvestments bool) (map[string]string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -219,7 +222,7 @@ func syncThenReport(t *testing.T, withInvestments bool) (map[string]string, stri
 	}
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 	var syncOut, syncErr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &syncOut, &syncErr), syncErr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &syncOut, &syncErr), syncErr.String())
 
 	reports := make(map[string]string)
 	for _, args := range [][]string{
@@ -229,7 +232,7 @@ func syncThenReport(t *testing.T, withInvestments bool) (map[string]string, stri
 		{"cashflow", "--json", "--since", "2026-03", "--until", "2026-03"},
 	} {
 		var stdout, stderr bytes.Buffer
-		require.Equal(t, 0, runWith(context.Background(), args, spendEnv(&stdout, &stderr)), stderr.String())
+		require.Equal(t, 0, runWith(context.Background(), args, spendEnvIn(home, &stdout, &stderr)), stderr.String())
 		reports[strings.Join(args, " ")] = stdout.String() + "\n--- stderr ---\n" + stderr.String()
 	}
 
@@ -238,6 +241,7 @@ func syncThenReport(t *testing.T, withInvestments bool) (map[string]string, stri
 }
 
 func Test_run_spend_and_cashflow_are_unchanged_by_investment_transactions_that_move_no_cash(t *testing.T) {
+	t.Parallel()
 	without, withoutRows := syncThenReport(t, false)
 	with, withRows := syncThenReport(t, true)
 
@@ -248,6 +252,7 @@ func Test_run_spend_and_cashflow_are_unchanged_by_investment_transactions_that_m
 }
 
 func Test_run_sync_refuses_an_investment_record_quarry_cannot_read(t *testing.T) {
+	t.Parallel()
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	const brokerage = "an investment transaction on 2026-03-01 in \"Brokerage\""
 	cases := []struct {
@@ -296,7 +301,8 @@ func Test_run_sync_refuses_an_investment_record_quarry_cannot_read(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			quarryDir := filepath.Join(home, "Library", "Application Support", "quarry")
 			require.NoError(t, os.MkdirAll(quarryDir, 0o700))
 			storePath := filepath.Join(quarryDir, "quarry.duckdb")
@@ -307,7 +313,7 @@ func Test_run_sync_refuses_an_investment_record_quarry_cannot_read(t *testing.T)
 			reason := c.setup(b, brokeragePK)
 			bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -359,10 +365,11 @@ func holdingsBundle(t *testing.T, home string) v9fixture.Bundle {
 }
 
 func Test_run_sync_reports_holdings_that_match_quickens_share_counts(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := holdingsBundle(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	require.Empty(t, stderr.String())
@@ -371,7 +378,7 @@ func Test_run_sync_reports_holdings_that_match_quickens_share_counts(t *testing.
 	assert.Contains(t, stdout.String(), "Shares    2 holdings match Quicken's share counts\n")
 
 	var jsonOut, jsonErr bytes.Buffer
-	exitCode = run(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"}, &jsonOut, &jsonErr)
+	exitCode = runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"}, &jsonOut, &jsonErr)
 
 	require.Equal(t, 0, exitCode, jsonErr.String())
 	var doc struct {
@@ -409,14 +416,15 @@ func oneHoldingBundle(t *testing.T, home, lotUnits string) v9fixture.Bundle {
 
 // Cash checks pass here, so a kept store can only come from the share-count gate.
 func Test_run_sync_leaves_the_previous_store_byte_identical_when_share_counts_differ(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	storePath := storePathUnder(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(storePath), 0o700))
 	sentinel := []byte("previous store bytes, untouched by a failing sync")
 	require.NoError(t, os.WriteFile(storePath, sentinel, 0o600))
 	bundle := oneHoldingBundle(t, home, "9")
 
-	exitCode, stdout, _ := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Contains(t, stdout.String(), "NOT REBUILT")
@@ -426,14 +434,15 @@ func Test_run_sync_leaves_the_previous_store_byte_identical_when_share_counts_di
 }
 
 func Test_run_sync_replaces_the_store_when_the_lot_matches_the_derived_share_count(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	storePath := storePathUnder(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(storePath), 0o700))
 	sentinel := []byte("previous store bytes, replaced by a passing sync")
 	require.NoError(t, os.WriteFile(storePath, sentinel, 0o600))
 	bundle := oneHoldingBundle(t, home, "10")
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	got, err := os.ReadFile(storePath)
@@ -442,7 +451,8 @@ func Test_run_sync_replaces_the_store_when_the_lot_matches_the_derived_share_cou
 }
 
 func Test_run_sync_applies_a_stock_split_in_date_order(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	buyDay := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	splitDay := time.Date(2026, 3, 2, 0, 0, 0, 0, time.UTC)
 	sellDay := time.Date(2026, 3, 3, 0, 0, 0, 0, time.UTC)
@@ -460,7 +470,8 @@ func Test_run_sync_applies_a_stock_split_in_date_order(t *testing.T) {
 }
 
 func Test_run_sync_reports_a_file_with_no_investment_data(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 
@@ -472,7 +483,8 @@ func Test_run_sync_reports_a_file_with_no_investment_data(t *testing.T) {
 }
 
 func Test_run_sync_keeps_a_commission_with_fractions_of_a_cent(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	b := v9fixture.NewBuilder()
 	brokeragePK, _, positionPK := brokerageHoldingAcme(b)
@@ -491,7 +503,8 @@ func Test_run_sync_keeps_a_commission_with_fractions_of_a_cent(t *testing.T) {
 }
 
 func Test_run_sync_keeps_quickens_cost_basis_and_stores_null_for_none(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	b := v9fixture.NewBuilder()
 	brokeragePK, _, positionPK := brokerageHoldingAcme(b)
@@ -522,7 +535,8 @@ const holdingSpansQuery = `SELECT concat_ws(' ', CAST(from_date AS VARCHAR), COA
 FROM holding_shares ORDER BY from_date`
 
 func Test_run_sync_records_each_holdings_share_count_over_time(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	buyDay := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	twoBuysDay := buyDay.AddDate(0, 0, 1)
 	splitDay := buyDay.AddDate(0, 0, 2)
@@ -540,7 +554,7 @@ func Test_run_sync_records_each_holdings_share_count_over_time(t *testing.T) {
 	b.Lot(v9fixture.LotRow{Position: positionPK, LatestUnits: "9"})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Shares    1 holding matches Quicken's share count\n")
@@ -615,14 +629,15 @@ func shareGateBundle(t *testing.T, home string) (v9fixture.Bundle, int64, int64,
 }
 
 func Test_run_sync_fails_when_holdings_share_counts_differ_from_quicken(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	storePath := storePathUnder(home)
 	require.NoError(t, os.MkdirAll(filepath.Dir(storePath), 0o700))
 	sentinel := []byte("previous store bytes, untouched by a failing sync")
 	require.NoError(t, os.WriteFile(storePath, sentinel, 0o600))
 	bundle, brokeragePK, rrspPK, barePK, isharesPK := shareGateBundle(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	snapshotPath := onlyFileWithSuffix(t, filepath.Join(home, "Library", "Application Support", "quarry", "snapshots"), ".sqlite")
@@ -646,7 +661,7 @@ func Test_run_sync_fails_when_holdings_share_counts_differ_from_quicken(t *testi
 
 	var jsonOut, jsonErr bytes.Buffer
 
-	exitCode = run(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"}, &jsonOut, &jsonErr)
+	exitCode = runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"}, &jsonOut, &jsonErr)
 
 	assert.Equal(t, 1, exitCode)
 	var doc struct {
@@ -674,13 +689,14 @@ func Test_run_sync_fails_when_holdings_share_counts_differ_from_quicken(t *testi
 }
 
 func Test_run_sync_fails_a_holding_with_a_lot_and_no_transactions_against_zero_shares(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	_, _, positionPK := brokerageHoldingAcme(b)
 	b.Lot(v9fixture.LotRow{Position: positionPK, LatestUnits: "3"})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, _ := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Contains(t, stdout.String(),
@@ -688,7 +704,8 @@ func Test_run_sync_fails_a_holding_with_a_lot_and_no_transactions_against_zero_s
 }
 
 func Test_run_sync_joins_a_share_failure_to_a_balance_failure_in_one_line(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	reconciled := int64(2)
 	b := v9fixture.NewBuilder()
@@ -704,7 +721,7 @@ func Test_run_sync_joins_a_share_failure_to_a_balance_failure_in_one_line(t *tes
 	b.Lot(v9fixture.LotRow{Position: positionPK, LatestUnits: "9"})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	snapshotPath := onlyFileWithSuffix(t, filepath.Join(home, "Library", "Application Support", "quarry", "snapshots"), ".sqlite")

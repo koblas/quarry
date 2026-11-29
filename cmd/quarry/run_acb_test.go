@@ -83,10 +83,11 @@ func acbRows() store.Rows {
 }
 
 func Test_run_acb_prints_gains_per_tax_year_and_todays_acb_pooled_across_the_accounts(t *testing.T) {
-	acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
+	t.Parallel()
+	home := acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000), usdRate(day(2026, time.January, 2), 1_400_000))
 
-	stdout, stderr := mustRunACB(t)
+	stdout, stderr := mustRunACB(t, home)
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Realized capital gains by tax year, in CAD\n\n"+
@@ -108,10 +109,11 @@ func acbSaleLine(date, security, shares, proceeds, outlays, acb, gain string) st
 const acbNothingToShowWarning = "no non-registered account has bought or sold a security; quarry acb has nothing to show"
 
 func Test_run_acb_year_lists_that_years_sales_one_by_one_with_a_total(t *testing.T) {
-	acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
+	t.Parallel()
+	home := acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000), usdRate(day(2026, time.January, 2), 1_400_000))
 
-	stdout, stderr := mustRunACB(t, "--year", "2025")
+	stdout, stderr := mustRunACB(t, home, "--year", "2025")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Sales in 2025, in CAD\n\n"+
@@ -122,6 +124,7 @@ func Test_run_acb_year_lists_that_years_sales_one_by_one_with_a_total(t *testing
 }
 
 func Test_run_acb_refuses_a_year_it_cannot_use_before_looking_for_a_store(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		year   string
@@ -135,9 +138,10 @@ func Test_run_acb_refuses_a_year_it_cannot_use_before_looking_for_a_store(t *tes
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"acb", "--year", tc.year}, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"acb", "--year", tc.year}, holdingsClock())
 
 			assert.Equal(t, 2, exitCode)
 			assert.Equal(t, tc.stderr, stderr.String())
@@ -147,12 +151,13 @@ func Test_run_acb_refuses_a_year_it_cannot_use_before_looking_for_a_store(t *tes
 }
 
 func Test_run_acb_year_is_bounded_by_the_injected_clocks_year(t *testing.T) {
+	t.Parallel()
 	clock := time.Date(2024, time.June, 1, 12, 0, 0, 0, time.UTC)
-	acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
+	home := acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
 	var thisOut, thisErr, nextOut, nextErr bytes.Buffer
 
-	thisExit := runWith(context.Background(), []string{"acb", "--year", "2024"}, spendEnvAt(&thisOut, &thisErr, clock))
-	nextExit := runWith(context.Background(), []string{"acb", "--year", "2025"}, spendEnvAt(&nextOut, &nextErr, clock))
+	thisExit := runWith(context.Background(), []string{"acb", "--year", "2024"}, spendEnvAtIn(home, &thisOut, &thisErr, clock))
+	nextExit := runWith(context.Background(), []string{"acb", "--year", "2025"}, spendEnvAtIn(home, &nextOut, &nextErr, clock))
 
 	require.Equal(t, 0, thisExit, thisErr.String())
 	assert.True(t, strings.HasPrefix(thisOut.String(), "Sales in 2024, in CAD\n"), thisOut.String())
@@ -162,12 +167,13 @@ func Test_run_acb_year_is_bounded_by_the_injected_clocks_year(t *testing.T) {
 }
 
 func Test_run_acb_warns_when_no_non_registered_account_has_traded(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, acbNonRegistered)
 	rows := acbBrokerageRows()
 	replaceStoreWithRates(t, home, rows)
 
-	stdout, stderr := mustRunACB(t)
+	stdout, stderr := mustRunACB(t, home)
 
 	assert.Equal(t, "Realized capital gains by tax year, in CAD\n\n"+
 		"Year  Sales  Proceeds  Outlays  ACB  Gain or loss\n"+
@@ -208,19 +214,20 @@ type acbJSONYear struct {
 	Warnings []string `json:"warnings"`
 }
 
-// acbFixture stores rows under a fresh HOME with config, and rates when any are given.
-func acbFixture(t *testing.T, config string, rows store.Rows, rates ...store.Rate) {
+// acbFixture stores rows under a fresh home with config, and rates when any are given.
+func acbFixture(t *testing.T, config string, rows store.Rows, rates ...store.Rate) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	writeConfig(t, home, config)
 	replaceStoreWithRates(t, home, rows, rates...)
+	return home
 }
 
 // mustRunACB runs acb with args at the holdings clock; it must exit 0.
-func mustRunACB(t *testing.T, args ...string) (string, string) {
+func mustRunACB(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"acb"}, args...), holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"acb"}, args...), holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
@@ -248,11 +255,12 @@ func acbStackedRows() store.Rows {
 }
 
 func Test_run_acb_year_marks_a_sale_that_is_both_a_possible_superficial_loss_and_of_unknown_cost(t *testing.T) {
-	acbFixture(t, acbRegisteredConfig, acbStackedRows())
+	t.Parallel()
+	home := acbFixture(t, acbRegisteredConfig, acbStackedRows())
 	w := [7]int{10, 8, 6, 8, 7, 6, 12}
 
-	textOut, textErr := mustRunACB(t, "--year", "2025")
-	docOut, docErr := mustRunACB(t, "--year", "2025", "--json")
+	textOut, textErr := mustRunACB(t, home, "--year", "2025")
+	docOut, docErr := mustRunACB(t, home, "--year", "2025", "--json")
 
 	assert.Equal(t, "Sales in 2025, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -283,18 +291,20 @@ const (
 	acbGapSpanWarning    = "no sales in %d in non-registered accounts; the sales are in 2024–2026"
 )
 
-func acbGapFixture(t *testing.T) {
+func acbGapFixture(t *testing.T) string {
 	t.Helper()
-	acbFixture(t, acbNonRegisteredPair, acbGapRows(),
+	home := acbFixture(t, acbNonRegisteredPair, acbGapRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000), usdRate(day(2026, time.January, 2), 1_400_000))
+	return home
 }
 
 func Test_run_acb_year_prints_a_year_between_two_with_sales_as_a_zero_total_and_names_their_span(t *testing.T) {
-	acbGapFixture(t)
+	t.Parallel()
+	home := acbGapFixture(t)
 	w := [7]int{5, 8, 6, 8, 7, 4, 12}
 
-	textOut, textErr := mustRunACB(t, "--year", "2025")
-	docOut, docErr := mustRunACB(t, "--year", "2025", "--json")
+	textOut, textErr := mustRunACB(t, home, "--year", "2025")
+	docOut, docErr := mustRunACB(t, home, "--year", "2025", "--json")
 
 	assert.Equal(t, "Sales in 2025, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -313,19 +323,21 @@ func Test_run_acb_year_prints_a_year_between_two_with_sales_as_a_zero_total_and_
 }
 
 func Test_run_acb_year_before_the_first_sale_names_the_same_span(t *testing.T) {
-	acbGapFixture(t)
+	t.Parallel()
+	home := acbGapFixture(t)
 
-	_, stderr := mustRunACB(t, "--year", "2023")
+	_, stderr := mustRunACB(t, home, "--year", "2023")
 
 	assert.Equal(t, stderrWarnings(fmt.Sprintf(acbGapSpanWarning, 2023)), stderr)
 }
 
 func Test_run_acb_year_lists_a_security_whose_only_event_that_year_is_a_return_of_capital_above_its_acb(t *testing.T) {
-	acbFixture(t, acbAdjustmentsConfig, acbAdjustmentsRows())
+	t.Parallel()
+	home := acbFixture(t, acbAdjustmentsConfig, acbAdjustmentsRows())
 	w := [7]int{5, 27, 6, 8, 7, 4, 12}
 
-	textOut, textErr := mustRunACB(t, "--year", "2025")
-	docOut, docErr := mustRunACB(t, "--year", "2025", "--json")
+	textOut, textErr := mustRunACB(t, home, "--year", "2025")
+	docOut, docErr := mustRunACB(t, home, "--year", "2025", "--json")
 
 	assert.Equal(t, "Sales in 2025, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -355,13 +367,14 @@ func acbNoRateOnlyRows() store.Rows {
 }
 
 func Test_run_acb_year_with_only_a_sale_quarry_cannot_value_warns_of_it_and_of_the_empty_year(t *testing.T) {
-	acbFixture(t, "[accounts]\nnon-registered = [\"acct-usd\", \"acct-cad\"]\n", acbNoRateOnlyRows(),
+	t.Parallel()
+	home := acbFixture(t, "[accounts]\nnon-registered = [\"acct-usd\", \"acct-cad\"]\n", acbNoRateOnlyRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000))
 	w := [7]int{5, 8, 6, 8, 7, 4, 12}
 	empty := "no sales in 2026 in non-registered accounts; the sales are in 2025"
 
-	textOut, textErr := mustRunACB(t, "--year", "2026")
-	docOut, docErr := mustRunACB(t, "--year", "2026", "--json")
+	textOut, textErr := mustRunACB(t, home, "--year", "2026")
+	docOut, docErr := mustRunACB(t, home, "--year", "2026", "--json")
 
 	assert.Equal(t, "Sales in 2026, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -374,11 +387,12 @@ func Test_run_acb_year_with_only_a_sale_quarry_cannot_value_warns_of_it_and_of_t
 }
 
 func Test_run_acb_year_still_warns_of_a_security_it_did_not_sell_that_year(t *testing.T) {
-	acbFixture(t, acbNonRegistered, unknownCostRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, unknownCostRows())
 	empty := "no sales in 2024 in non-registered accounts; the sales are in 2025"
 
-	_, defaultErr := mustRunACB(t)
-	docOut, yearErr := mustRunACB(t, "--year", "2024", "--json")
+	_, defaultErr := mustRunACB(t, home)
+	docOut, yearErr := mustRunACB(t, home, "--year", "2024", "--json")
 
 	assert.Equal(t, stderrWarnings(acmeAddedNoCostWarning), defaultErr)
 	assert.Equal(t, stderrWarnings(empty, acmeAddedNoCostWarning), yearErr)
@@ -388,10 +402,11 @@ func Test_run_acb_year_still_warns_of_a_security_it_did_not_sell_that_year(t *te
 }
 
 func Test_run_acb_leaves_a_pool_that_never_sold_with_its_positions_and_no_empty_warning(t *testing.T) {
-	acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
 
-	textOut, textErr := mustRunACB(t)
-	docOut, _ := mustRunACB(t, "--json")
+	textOut, textErr := mustRunACB(t, home)
+	docOut, _ := mustRunACB(t, home, "--json")
 
 	assert.Equal(t, "Realized capital gains by tax year, in CAD\n\n"+
 		acbYearRow(3, "Year", "Sales", "Proceeds", "Outlays", "ACB", "Gain or loss", "")+
@@ -406,9 +421,10 @@ func Test_run_acb_leaves_a_pool_that_never_sold_with_its_positions_and_no_empty_
 }
 
 func Test_run_acb_year_of_a_pool_that_never_sold_says_no_year_has_a_sale(t *testing.T) {
-	acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
 
-	_, stderr := mustRunACB(t, "--year", "2025")
+	_, stderr := mustRunACB(t, home, "--year", "2025")
 
 	assert.Equal(t, stderrWarnings("no sales in 2025 in non-registered accounts, nor in any other year"), stderr)
 }
@@ -424,10 +440,11 @@ func acbAllBeforeRatesRows() store.Rows {
 }
 
 func Test_run_acb_leaves_a_pool_whose_trades_all_precede_the_rates_with_its_position_and_no_empty_warning(t *testing.T) {
-	acbFixture(t, "[accounts]\nnon-registered = [\"acct-usd\"]\nregistered = [\"acct-cad\"]\n", acbAllBeforeRatesRows(), usdRate(day(2024, time.January, 2), 1_250_000))
+	t.Parallel()
+	home := acbFixture(t, "[accounts]\nnon-registered = [\"acct-usd\"]\nregistered = [\"acct-cad\"]\n", acbAllBeforeRatesRows(), usdRate(day(2024, time.January, 2), 1_250_000))
 
-	textOut, textErr := mustRunACB(t)
-	docOut, _ := mustRunACB(t, "--json")
+	textOut, textErr := mustRunACB(t, home)
+	docOut, _ := mustRunACB(t, home, "--json")
 
 	assert.Equal(t, "Realized capital gains by tax year, in CAD\n\n"+
 		acbYearRow(3, "Year", "Sales", "Proceeds", "Outlays", "ACB", "Gain or loss", "")+
@@ -445,11 +462,12 @@ func Test_run_acb_leaves_a_pool_whose_trades_all_precede_the_rates_with_its_posi
 func acbNoPoolEventsRows() store.Rows { return acbBrokerageRows() }
 
 func Test_run_acb_year_with_no_pool_events_prints_a_zero_total_and_says_there_is_nothing_to_show(t *testing.T) {
-	acbFixture(t, acbNonRegistered, acbNoPoolEventsRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, acbNoPoolEventsRows())
 	w := [7]int{5, 8, 6, 8, 7, 4, 12}
 
-	textOut, textErr := mustRunACB(t, "--year", "2025")
-	docOut, docErr := mustRunACB(t, "--year", "2025", "--json")
+	textOut, textErr := mustRunACB(t, home, "--year", "2025")
+	docOut, docErr := mustRunACB(t, home, "--year", "2025", "--json")
 
 	assert.Equal(t, "Sales in 2025, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -463,9 +481,10 @@ func Test_run_acb_year_with_no_pool_events_prints_a_zero_total_and_says_there_is
 }
 
 func Test_run_acb_json_with_no_pool_events_has_a_null_year_and_empty_arrays(t *testing.T) {
-	acbFixture(t, acbNonRegistered, acbNoPoolEventsRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, acbNoPoolEventsRows())
 
-	docOut, _ := mustRunACB(t, "--json")
+	docOut, _ := mustRunACB(t, home, "--json")
 
 	var doc map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(docOut), &doc), docOut)
@@ -475,10 +494,11 @@ func Test_run_acb_json_with_no_pool_events_has_a_null_year_and_empty_arrays(t *t
 }
 
 func Test_run_acb_year_json_of_a_pool_that_never_sold_has_the_year_and_no_sales(t *testing.T) {
-	acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
+	t.Parallel()
+	home := acbFixture(t, acbNonRegistered, acbAdjustmentsRows())
 	empty := "no sales in 2025 in non-registered accounts, nor in any other year"
 
-	docOut, docErr := mustRunACB(t, "--year", "2025", "--json")
+	docOut, docErr := mustRunACB(t, home, "--year", "2025", "--json")
 
 	doc := decodeACBYear(t, docOut)
 	assert.Equal(t, new(2025), doc.Year)
@@ -520,9 +540,10 @@ func acbHistoryLine(date, account, action, shares, amount, rate, cad, held, acb,
 }
 
 func Test_run_acb_security_prints_every_event_of_the_named_security_with_shares_held_acb_and_gain(t *testing.T) {
-	acbFixture(t, acbSecurityConfig, acbHistoryRows())
+	t.Parallel()
+	home := acbFixture(t, acbSecurityConfig, acbHistoryRows())
 
-	stdout, stderr := mustRunACB(t, "--security", "ACME")
+	stdout, stderr := mustRunACB(t, home, "--security", "ACME")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "ACB history of \"Acme Corp\" (ACME), in CAD\n\n"+
@@ -543,18 +564,20 @@ func acbHistoryRowOf(w [10]int, c [11]string) string {
 var acbHistoryHeaderCells = [11]string{"Date", "Account", "Action", "Shares", "Amount", "Rate", "CAD", "Shares held", "ACB", "Gain or loss"}
 
 // acbPairFixture stores acbRows with USD rates, Acme and Vanguard pooled and Maple in the registered account.
-func acbPairFixture(t *testing.T) {
+func acbPairFixture(t *testing.T) string {
 	t.Helper()
-	acbFixture(t, acbNonRegisteredPair, acbRows(),
+	home := acbFixture(t, acbNonRegisteredPair, acbRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000), usdRate(day(2026, time.January, 2), 1_400_000))
+	return home
 }
 
 func Test_run_acb_security_prints_a_block_for_each_named_security_in_walk_order_not_argument_order(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 	acme := [10]int{10, 13, 6, 6, 13, 4, 9, 11, 8, 12}
 	vanguard := [10]int{10, 13, 6, 6, 13, 6, 9, 11, 8, 12}
 
-	stdout, stderr := mustRunACB(t, "--security", "vti", "--security", "ACME")
+	stdout, stderr := mustRunACB(t, home, "--security", "vti", "--security", "ACME")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "ACB history of \"Acme Corp\" (ACME), in CAD\n\n"+
@@ -570,15 +593,17 @@ func Test_run_acb_security_prints_a_block_for_each_named_security_in_walk_order_
 }
 
 func Test_run_acb_security_names_a_security_by_its_id(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 
-	stdout, _ := mustRunACB(t, "--security", "sec-vti")
+	stdout, _ := mustRunACB(t, home, "--security", "sec-vti")
 
 	assert.True(t, strings.HasPrefix(stdout, "ACB history of \"Vanguard Total Stock\" (VTI), in CAD\n\n"), stdout)
 	assert.NotContains(t, stdout, "Acme Corp")
 }
 
 func Test_run_acb_security_prints_a_block_for_each_security_sharing_the_ticker(t *testing.T) {
+	t.Parallel()
 	rows := acbSuperficialRows()
 	rows.Securities = []store.Security{
 		{ID: "sec-a", SourceID: 1, Name: "Alpha Fund", Ticker: new("DUP"), Currency: new("CAD")},
@@ -588,11 +613,11 @@ func Test_run_acb_security_prints_a_block_for_each_security_sharing_the_ticker(t
 		acbTrade("inv-a", 1, "acct-cad", "sec-a", store.ActionBuy, "CAD", day(2024, time.February, 1), 10_000_000, -100_000),
 		acbTrade("inv-b", 2, "acct-cad", "sec-b", store.ActionBuy, "CAD", day(2024, time.February, 1), 10_000_000, -100_000),
 	}
-	acbFixture(t, acbRegisteredConfig, rows)
+	home := acbFixture(t, acbRegisteredConfig, rows)
 	w := [10]int{10, 13, 6, 6, 13, 4, 9, 11, 8, 12}
 	buy := [11]string{"2024-02-01", "CAD Brokerage", "buy", "10", "-1,000.00 CAD", "", "-1,000.00", "10", "1,000.00", ""}
 
-	stdout, stderr := mustRunACB(t, "--security", "dup")
+	stdout, stderr := mustRunACB(t, home, "--security", "dup")
 
 	assert.Equal(t, "ACB history of \"Alpha Fund\" (DUP), in CAD\n\n"+acbHistoryRowOf(w, acbHistoryHeaderCells)+acbHistoryRowOf(w, buy)+
 		"\nACB history of \"Beta Fund\" (DUP), in CAD\n\n"+acbHistoryRowOf(w, acbHistoryHeaderCells)+acbHistoryRowOf(w, buy), stdout)
@@ -601,21 +626,23 @@ func Test_run_acb_security_prints_a_block_for_each_security_sharing_the_ticker(t
 }
 
 func Test_run_acb_security_prints_only_the_caption_and_header_for_a_security_held_only_in_registered_accounts(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 
-	stdout, _ := mustRunACB(t, "--security", "MPL")
+	stdout, _ := mustRunACB(t, home, "--security", "MPL")
 
 	assert.Equal(t, "ACB history of \"Maple Fund\" (MPL), in CAD\n\n"+
 		"Date  Account  Action  Shares  Amount  Rate  CAD  Shares held  ACB  Gain or loss\n", stdout)
 }
 
 func Test_run_acb_security_warns_a_security_held_only_in_registered_accounts(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 	want := `"Maple Fund" is held only in registered accounts, so it has no ACB`
 
-	_, stderr := mustRunACB(t, "--security", "Maple Fund")
+	_, stderr := mustRunACB(t, home, "--security", "Maple Fund")
 
-	doc, docStderr := mustRunACB(t, "--security", "Maple Fund", "--json")
+	doc, docStderr := mustRunACB(t, home, "--security", "Maple Fund", "--json")
 
 	assert.Equal(t, stderrWarnings(want), stderr)
 	assert.Equal(t, stderrWarnings(want), docStderr)
@@ -625,9 +652,10 @@ func Test_run_acb_security_warns_a_security_held_only_in_registered_accounts(t *
 }
 
 func Test_run_acb_security_gives_a_registered_only_block_beside_a_pooled_one_and_warns_for_the_first_only(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 
-	stdout, stderr := mustRunACB(t, "--security", "MPL", "--security", "ACME")
+	stdout, stderr := mustRunACB(t, home, "--security", "MPL", "--security", "ACME")
 
 	assert.Equal(t, stderrWarnings(`"Maple Fund" is held only in registered accounts, so it has no ACB`), stderr)
 	assert.Equal(t, 1, strings.Count(stdout, "ACB history of \"Acme Corp\" (ACME), in CAD\n"))
@@ -636,9 +664,10 @@ func Test_run_acb_security_gives_a_registered_only_block_beside_a_pooled_one_and
 }
 
 func Test_run_acb_security_writes_only_the_named_securities_and_their_years_in_json(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 
-	stdout, _ := mustRunACB(t, "--security", "ACME", "--json")
+	stdout, _ := mustRunACB(t, home, "--security", "ACME", "--json")
 
 	doc := decodeACBYear(t, stdout)
 	assert.Nil(t, doc.Year)
@@ -651,6 +680,7 @@ func Test_run_acb_security_writes_only_the_named_securities_and_their_years_in_j
 }
 
 func Test_run_acb_security_with_year_prints_the_years_sales_of_the_named_security_only(t *testing.T) {
+	t.Parallel()
 	sold := [7]int{10, 8, 6, 8, 7, 6, 12}
 	none := [7]int{5, 8, 6, 8, 7, 4, 12}
 	header := [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"}
@@ -676,9 +706,10 @@ func Test_run_acb_security_with_year_prints_the_years_sales_of_the_named_securit
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			acbPairFixture(t)
+			t.Parallel()
+			home := acbPairFixture(t)
 
-			stdout, stderr := mustRunACB(t, "--year", "2026", "--security", c.security)
+			stdout, stderr := mustRunACB(t, home, "--year", "2026", "--security", c.security)
 
 			assert.Empty(t, stderr)
 			assert.Equal(t, c.want, stdout)
@@ -687,13 +718,14 @@ func Test_run_acb_security_with_year_prints_the_years_sales_of_the_named_securit
 }
 
 func Test_run_acb_security_with_year_for_a_security_held_only_in_registered_accounts(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 	w := [7]int{5, 8, 6, 8, 7, 4, 12}
 	want := `"Maple Fund" is held only in registered accounts, so it has no ACB`
 
-	stdout, stderr := mustRunACB(t, "--year", "2026", "--security", "MPL")
+	stdout, stderr := mustRunACB(t, home, "--year", "2026", "--security", "MPL")
 
-	doc, docStderr := mustRunACB(t, "--year", "2026", "--security", "MPL", "--json")
+	doc, docStderr := mustRunACB(t, home, "--year", "2026", "--security", "MPL", "--json")
 
 	assert.Equal(t, "Sales in 2026, in CAD\n\n"+
 		acbSaleRowOf(w, [8]string{"Date", "Security", "Shares", "Proceeds", "Outlays", "ACB", "Gain or loss"})+
@@ -707,9 +739,10 @@ func Test_run_acb_security_with_year_for_a_security_held_only_in_registered_acco
 }
 
 func Test_run_acb_security_with_year_writes_that_year_re_summed_over_the_named_security_in_json(t *testing.T) {
-	acbPairFixture(t)
+	t.Parallel()
+	home := acbPairFixture(t)
 
-	stdout, _ := mustRunACB(t, "--year", "2026", "--security", "VTI", "--json")
+	stdout, _ := mustRunACB(t, home, "--year", "2026", "--security", "VTI", "--json")
 
 	doc := decodeACBYear(t, stdout)
 	require.NotNil(t, doc.Year)
@@ -721,6 +754,7 @@ func Test_run_acb_security_with_year_writes_that_year_re_summed_over_the_named_s
 }
 
 func Test_run_acb_security_refuses_a_name_that_matches_no_security(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -734,9 +768,10 @@ func Test_run_acb_security_refuses_a_name_that_matches_no_security(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			acbPairFixture(t)
+			t.Parallel()
+			home := acbPairFixture(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"acb"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"acb"}, c.args...), holdingsClock())
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -759,14 +794,15 @@ func acbReinvestRows() store.Rows {
 }
 
 func Test_run_acb_security_lists_the_reinvested_dividends_the_no_cost_warning_names_and_marks_each_unknown_cost(t *testing.T) {
-	acbFixture(t, acbRegisteredConfig, acbReinvestRows())
-	_, warned := mustRunACB(t)
+	t.Parallel()
+	home := acbFixture(t, acbRegisteredConfig, acbReinvestRows())
+	_, warned := mustRunACB(t, home)
 	advice := regexp.MustCompile(`quarry (acb --security \S+) lists them`).FindStringSubmatch(warned)
 	require.Len(t, advice, 2, warned)
 	args := strings.Fields(advice[1])
 	w := [10]int{10, 13, 17, 6, 13, 4, 9, 11, 8, 12}
 
-	stdout, _ := mustRunACB(t, args[1:]...)
+	stdout, _ := mustRunACB(t, home, args[1:]...)
 
 	assert.Equal(t, "ACB history of \"Acme Corp\" (ACME), in CAD\n\n"+
 		acbHistoryRowOf(w, acbHistoryHeaderCells)+
@@ -812,10 +848,11 @@ type acbDoc struct {
 }
 
 func Test_run_acb_prints_the_same_result_as_json(t *testing.T) {
-	acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
+	t.Parallel()
+	home := acbFixture(t, "[accounts]\nnon-registered = [\"acct-cad\", \"acct-usd\"]\nregistered = [\"acct-rrsp\"]\n", acbRows(),
 		usdRate(day(2024, time.January, 2), 1_250_000), usdRate(day(2026, time.January, 2), 1_400_000))
 
-	stdout, stderr := mustRunACB(t, "--json")
+	stdout, stderr := mustRunACB(t, home, "--json")
 
 	assert.Empty(t, stderr)
 	var doc acbDoc
@@ -840,13 +877,14 @@ func Test_run_acb_prints_the_same_result_as_json(t *testing.T) {
 }
 
 func Test_run_acb_leads_with_the_configs_warnings_in_both_forms(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "snapshot.keep = 3\n[accounts]\nnon-registered = [\"acct-cad\"]\nregistered = [\"acct-usd\", \"acct-rrsp\"]\n")
 	replaceStore(t, home, acbRows())
 	var textOut, textErr, jsonOut, jsonErr bytes.Buffer
 
-	require.Equal(t, 0, runWith(context.Background(), []string{"acb"}, spendEnvAt(&textOut, &textErr, holdingsClock())), textErr.String())
-	require.Equal(t, 0, runWith(context.Background(), []string{"acb", "--json"}, spendEnvAt(&jsonOut, &jsonErr, holdingsClock())), jsonErr.String())
+	require.Equal(t, 0, runWith(context.Background(), []string{"acb"}, spendEnvAtIn(home, &textOut, &textErr, holdingsClock())), textErr.String())
+	require.Equal(t, 0, runWith(context.Background(), []string{"acb", "--json"}, spendEnvAtIn(home, &jsonOut, &jsonErr, holdingsClock())), jsonErr.String())
 
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n", textErr.String())
 	assert.Equal(t, textErr.String(), jsonErr.String())
@@ -856,7 +894,8 @@ func Test_run_acb_leads_with_the_configs_warnings_in_both_forms(t *testing.T) {
 }
 
 func Test_run_acb_counts_a_sale_dated_today_in_a_zone_ahead_of_utc(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, acbNonRegistered)
 	rows := spendRows([]store.Account{{ID: "acct-cad", SourceID: 1, Name: "CAD Brokerage", Type: store.AccountTypeBrokerage, Currency: "CAD", Active: true}})
 	rows.Securities = []store.Security{{ID: "sec-vanguard", SourceID: 1, Name: "Vanguard Total Stock", Ticker: new("VTI"), Currency: new("CAD")}}
@@ -868,7 +907,7 @@ func Test_run_acb_counts_a_sale_dated_today_in_a_zone_ahead_of_utc(t *testing.T)
 	var stdout, stderr bytes.Buffer
 	utcPlus5 := time.FixedZone("UTC+5", 5*60*60)
 
-	exitCode := runWith(context.Background(), []string{"acb"}, spendEnvAt(&stdout, &stderr, time.Date(2026, time.September, 30, 1, 0, 0, 0, utcPlus5)))
+	exitCode := runWith(context.Background(), []string{"acb"}, spendEnvAtIn(home, &stdout, &stderr, time.Date(2026, time.September, 30, 1, 0, 0, 0, utcPlus5)))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Realized capital gains by tax year, in CAD\n\n"+
@@ -922,6 +961,7 @@ func acbClosedRetirement(id string, sourceID int64) store.Account {
 }
 
 func Test_run_acb_refuses_an_unclassified_account_and_a_currency_other_than_cad(t *testing.T) {
+	t.Parallel()
 	one := []store.Account{acbOpenBrokerage("acct-unc", 2)}
 	tests := []struct {
 		name       string
@@ -959,11 +999,12 @@ func Test_run_acb_refuses_an_unclassified_account_and_a_currency_other_than_cad(
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeConfig(t, home, tc.config)
 			replaceStoreWithRates(t, home, acbUnclassifiedRows(tc.accounts...))
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), tc.args, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, tc.args, holdingsClock())
 
 			assert.Equal(t, tc.wantExit, exitCode)
 			assert.Equal(t, tc.wantStderr, stderr.String())
@@ -973,6 +1014,7 @@ func Test_run_acb_refuses_an_unclassified_account_and_a_currency_other_than_cad(
 }
 
 func Test_run_acb_refuses_a_year_and_a_currency_before_reading_a_malformed_config(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name       string
 		args       []string
@@ -984,9 +1026,10 @@ func Test_run_acb_refuses_a_year_and_a_currency_before_reading_a_malformed_confi
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			malformedConfigFixture(t)
+			t.Parallel()
+			home, _ := malformedConfigFixture(t)
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), tc.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, tc.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Equal(t, tc.wantStderr, stderr.String())
@@ -996,10 +1039,11 @@ func Test_run_acb_refuses_a_year_and_a_currency_before_reading_a_malformed_confi
 }
 
 func Test_run_acb_refuses_the_one_account_a_missing_config_leaves_unclassified(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, acbUnclassifiedRows())
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"acb"}, holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"acb"}, holdingsClock())
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, acbRefusalOneUnclassified, stderr.String())
@@ -1007,13 +1051,14 @@ func Test_run_acb_refuses_the_one_account_a_missing_config_leaves_unclassified(t
 }
 
 func Test_run_acb_counts_the_accounts_that_findings_lists_with_status_all(t *testing.T) {
-	acbFixture(t, "findings.ignore = [\"unclassified-account:acct-ign\"]\n"+acbPooledConfig, acbUnclassifiedRows(
+	t.Parallel()
+	home := acbFixture(t, "findings.ignore = [\"unclassified-account:acct-ign\"]\n"+acbPooledConfig, acbUnclassifiedRows(
 		acbOpenBrokerage("acct-unc", 2), acbOpenBrokerage("acct-ign", 3), acbClosedRetirement("acct-old", 4)))
 	var findingsOut, findingsErr, acbOut, acbErr bytes.Buffer
 
 	findingsExit := runWith(context.Background(), []string{"findings", "--type", "unclassified-account", "--status", "all", "--json"},
-		spendEnvAt(&findingsOut, &findingsErr, holdingsClock()))
-	acbExit := runWith(context.Background(), []string{"acb"}, spendEnvAt(&acbOut, &acbErr, holdingsClock()))
+		spendEnvAtIn(home, &findingsOut, &findingsErr, holdingsClock()))
+	acbExit := runWith(context.Background(), []string{"acb"}, spendEnvAtIn(home, &acbOut, &acbErr, holdingsClock()))
 
 	require.Equal(t, 0, findingsExit, findingsErr.String())
 	var doc struct {

@@ -4,7 +4,6 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"os"
 	"strings"
 	"testing"
 	"time"
@@ -52,6 +51,7 @@ func seedACBToolStore(t *testing.T, home string) {
 }
 
 func Test_run_mcp_acb_returns_the_acb_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		config    string
@@ -75,6 +75,7 @@ func Test_run_mcp_acb_returns_the_acb_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: seedACBToolStore, config: c.config, cliArgs: c.cliArgs, tool: "acb", arguments: c.arguments,
 			})
@@ -86,6 +87,7 @@ func Test_run_mcp_acb_returns_the_acb_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_acb_lists_a_reinvested_distribution_as_an_event_that_raises_the_acb(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: seedACBToolStore, config: acbToolReinvestedConfig, cliArgs: []string{"acb", "--security", "sec-acme"}, tool: "acb",
 		arguments: map[string]any{"security": []string{"sec-acme"}},
@@ -113,14 +115,14 @@ type acbRefusals struct{ cli, tool, toolStderr string }
 // acbRefusedPair runs the CLI acb with cliArgs and the acb tool with arguments over one store and config, each refused.
 func acbRefusedPair(t *testing.T, accounts []store.Account, cliArgs []string, arguments map[string]any) acbRefusals {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	writeConfig(t, home, acbPooledConfig)
 	replaceStoreWithRates(t, home, acbUnclassifiedRows(accounts...))
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 1, runWith(ctx, cliArgs, spendEnvAt(&stdout, &stderr, toolClock)))
-	peer := startClockedMCP(ctx, t)
+	require.Equal(t, 1, runWith(ctx, cliArgs, spendEnvAtIn(home, &stdout, &stderr, toolClock)))
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "acb", Arguments: arguments})
 	require.NoError(t, err)
@@ -136,6 +138,7 @@ func acbRefusedPair(t *testing.T, accounts []store.Account, cliArgs []string, ar
 }
 
 func Test_run_mcp_acb_refuses_unclassified_accounts_in_the_clis_words_naming_the_tool_that_lists_them(t *testing.T) {
+	t.Parallel()
 	accounts := []store.Account{acbOpenBrokerage("acct-unc", 2), acbClosedRetirement("acct-old", 3)}
 
 	got := acbRefusedPair(t, accounts, []string{"acb"}, map[string]any{})
@@ -147,6 +150,7 @@ func Test_run_mcp_acb_refuses_unclassified_accounts_in_the_clis_words_naming_the
 }
 
 func Test_run_mcp_acb_refuses_an_unknown_security_in_the_clis_words_without_the_name_on_stderr(t *testing.T) {
+	t.Parallel()
 	got := acbRefusedPair(t, nil, []string{"acb", "--security", "XYZ"}, map[string]any{"security": []string{"XYZ"}})
 
 	want := strings.Replace(got.cli, "quarry acb --json", "acb with no arguments", 1)
@@ -166,6 +170,7 @@ func acbToolTwinRows() store.Rows {
 }
 
 func Test_run_mcp_acb_warns_of_securities_the_security_param_leaves_out(t *testing.T) {
+	t.Parallel()
 	const (
 		twins = `"ACME" is 2 securities in Quicken ("Acme Corp", "Acme Twin"); quarry keeps a separate ACB for each; if they are the same, merge them in Quicken`
 		drip  = `"Drip Fund" has reinvested dividends with no cost, so its ACB is too low and its gains too high; ` +
@@ -185,6 +190,7 @@ func Test_run_mcp_acb_warns_of_securities_the_security_param_leaves_out(t *testi
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: func(t *testing.T, home string) {
 					t.Helper()
@@ -200,6 +206,7 @@ func Test_run_mcp_acb_warns_of_securities_the_security_param_leaves_out(t *testi
 }
 
 func Test_run_mcp_acb_keeps_the_document_key_orders_the_cli_prints(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		pattern string
@@ -213,6 +220,7 @@ func Test_run_mcp_acb_keeps_the_document_key_orders_the_cli_prints(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: seedACBToolStore, config: acbToolConfig, cliArgs: []string{"acb"}, tool: "acb", arguments: map[string]any{},
 			})
@@ -223,6 +231,7 @@ func Test_run_mcp_acb_keeps_the_document_key_orders_the_cli_prints(t *testing.T)
 }
 
 func Test_run_mcp_acb_matches_the_cli_on_each_edge_row_with_and_without_year_and_security(t *testing.T) {
+	t.Parallel()
 	closedAccount := func(t *testing.T, home string) {
 		t.Helper()
 		rows := acbToolRows()
@@ -280,6 +289,7 @@ return-of-capital = 5000.00
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{store: c.store, config: c.config, cliArgs: c.cliArgs, tool: "acb", arguments: c.arguments})
 
 			assert.Equal(t, got.cliBody, got.toolBody)
@@ -289,6 +299,7 @@ return-of-capital = 5000.00
 }
 
 func Test_run_mcp_acb_opens_each_adjustment_warning_with_the_absolute_config_path(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		adjustment string
@@ -308,19 +319,21 @@ func Test_run_mcp_acb_opens_each_adjustment_warning_with_the_absolute_config_pat
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: seedACBToolStore, config: acbToolConfig + "\n[[acb.adjustment]]\n" + c.adjustment + "return-of-capital = 5.00\n",
 				cliArgs: []string{"acb"}, tool: "acb", arguments: map[string]any{},
 			})
 
 			require.NotEmpty(t, got.toolWarnings)
-			assert.Equal(t, configPath(os.Getenv("HOME"))+": "+c.want, got.toolWarnings[0])
+			assert.Equal(t, configPath(got.home)+": "+c.want, got.toolWarnings[0])
 			assert.Equal(t, acbInToolWords(got.cliWarnings), got.toolWarnings)
 		})
 	}
 }
 
 func Test_run_mcp_acb_warns_of_a_sale_beyond_the_pool_in_the_cli_words(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: func(t *testing.T, home string) {
 			t.Helper()
@@ -340,13 +353,14 @@ const (
 	asOfRefusedLog    = "refused the call's as_of; details went to the client only"
 )
 
-// seedHoldingsToolStore stores holdingsRows with one USD rate, under the HOME runBothSurfaces set.
+// seedHoldingsToolStore stores holdingsRows with one USD rate, under the home runBothSurfaces made.
 func seedHoldingsToolStore(t *testing.T, home string) {
 	t.Helper()
 	replaceStoreWithRates(t, home, holdingsRows(), usdRate(holdingsDay(10), holdingsToolRate))
 }
 
 func Test_run_mcp_holdings_returns_the_holdings_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		store     func(*testing.T, string)
@@ -390,6 +404,7 @@ func Test_run_mcp_holdings_returns_the_holdings_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, cliArgs: c.cliArgs, tool: "holdings", arguments: c.arguments,
 			})
@@ -401,6 +416,7 @@ func Test_run_mcp_holdings_returns_the_holdings_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_holdings_refuses_an_as_of_it_cannot_use_in_mcp_words(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		asOf string
@@ -415,11 +431,12 @@ func Test_run_mcp_holdings_refuses_an_as_of_it_cannot_use_in_mcp_words(t *testin
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			seedHoldingsToolStore(t, home)
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "holdings", Arguments: map[string]any{"as_of": c.asOf}})
 			require.NoError(t, err)
@@ -435,18 +452,11 @@ func Test_run_mcp_holdings_refuses_an_as_of_it_cannot_use_in_mcp_words(t *testin
 
 const netWorthLogPrefix = "quarry: mcp: net_worth: "
 
-// netWorthSeeder is seed as the store hook of a toolDocumentRun; seed sets the HOME both surfaces read.
-func netWorthSeeder(seed func(*testing.T)) func(*testing.T, string) {
-	return func(t *testing.T, _ string) {
-		t.Helper()
-		seed(t)
-	}
-}
-
 func Test_run_mcp_net_worth_returns_the_networth_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
-		seed      func(*testing.T)
+		seed      func(*testing.T) string
 		cliArgs   []string
 		arguments map[string]any
 	}{
@@ -487,8 +497,9 @@ func Test_run_mcp_net_worth_returns_the_networth_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
-				store: netWorthSeeder(c.seed), cliArgs: c.cliArgs, tool: "net_worth", arguments: c.arguments,
+				seed: c.seed, cliArgs: c.cliArgs, tool: "net_worth", arguments: c.arguments,
 			})
 
 			assert.Equal(t, got.cliBody, got.toolBody)
@@ -498,9 +509,10 @@ func Test_run_mcp_net_worth_returns_the_networth_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_net_worth_words_the_rate_advice_for_a_tool_parameter_not_a_flag(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
-		seed      func(*testing.T)
+		seed      func(*testing.T) string
 		cliArgs   []string
 		arguments map[string]any
 		wantCLI   string
@@ -523,8 +535,9 @@ func Test_run_mcp_net_worth_words_the_rate_advice_for_a_tool_parameter_not_a_fla
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
-				store: netWorthSeeder(c.seed), cliArgs: c.cliArgs, tool: "net_worth", arguments: c.arguments,
+				seed: c.seed, cliArgs: c.cliArgs, tool: "net_worth", arguments: c.arguments,
 			})
 
 			assert.Equal(t, got.cliBody, got.toolBody)
@@ -535,6 +548,7 @@ func Test_run_mcp_net_worth_words_the_rate_advice_for_a_tool_parameter_not_a_fla
 }
 
 func Test_run_mcp_net_worth_returns_the_left_out_holding_warnings_the_cli_prints(t *testing.T) {
+	t.Parallel()
 	seed := func(t *testing.T, home string) {
 		t.Helper()
 		rows := noRateHoldingRows()
@@ -560,6 +574,7 @@ func Test_run_mcp_net_worth_returns_the_left_out_holding_warnings_the_cli_prints
 }
 
 func Test_run_mcp_net_worth_refuses_a_call_it_cannot_value_in_mcp_words(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		arguments map[string]any
@@ -585,10 +600,11 @@ func Test_run_mcp_net_worth_refuses_a_call_it_cannot_value_in_mcp_words(t *testi
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedNetWorthStore(t)
+			t.Parallel()
+			home := seedNetWorthStore(t)
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "net_worth", Arguments: c.arguments})
 			require.NoError(t, err)

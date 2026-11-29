@@ -21,10 +21,11 @@ import (
 
 // The bundle is moved out of Documents so any read of Quicken, or discovery, would fail.
 func Test_run_rebuilds_the_store_from_an_earlier_snapshot_without_quicken(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	var syncStdout, syncStderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &syncStdout, &syncStderr))
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &syncStdout, &syncStderr))
 	quarryDir := filepath.Join(home, "Library", "Application Support", "quarry")
 	snapshotsDir := filepath.Join(quarryDir, "snapshots")
 	manifestPath := onlyFileWithSuffix(t, snapshotsDir, ".json")
@@ -35,7 +36,7 @@ func Test_run_rebuilds_the_store_from_an_earlier_snapshot_without_quicken(t *tes
 	storePath := filepath.Join(quarryDir, "quarry.duckdb")
 	require.NoError(t, os.Remove(storePath))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", id})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", id})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -49,19 +50,20 @@ func Test_run_rebuilds_the_store_from_an_earlier_snapshot_without_quicken(t *tes
 }
 
 func Test_run_from_a_path_creates_quarrys_directory_on_a_machine_without_one(t *testing.T) {
-	syncHome := newHome(t)
+	t.Parallel()
+	syncHome := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(syncHome, "Documents"))
 	var syncStdout, syncStderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &syncStdout, &syncStderr))
+	require.Equal(t, 0, runIn(context.Background(), syncHome, []string{"sync", "--quicken", bundle.Dir}, &syncStdout, &syncStderr))
 	snapshotsDir := filepath.Join(syncHome, "Library", "Application Support", "quarry", "snapshots")
 	elsewhere := t.TempDir()
 	for _, suffix := range []string{".sqlite", ".json"} {
 		src := onlyFileWithSuffix(t, snapshotsDir, suffix)
 		require.NoError(t, os.Rename(src, filepath.Join(elsewhere, filepath.Base(src))))
 	}
-	home := newHome(t)
+	home := newTestHome(t)
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--from", onlyFileWithSuffix(t, elsewhere, ".sqlite")})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", onlyFileWithSuffix(t, elsewhere, ".sqlite")})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.FileExists(t, filepath.Join(home, "Library", "Application Support", "quarry", "quarry.duckdb"))
@@ -77,13 +79,14 @@ func chdirToUnsearchableFolder(t *testing.T) {
 	t.Cleanup(func() { _ = os.Chmod(locked, 0o700) })
 }
 
+// Changes the working directory, which is process-wide: no t.Parallel.
 func Test_run_sync_from_a_relative_path_refuses_when_the_working_directory_cannot_be_resolved(t *testing.T) {
 	for _, format := range [][]string{nil, {"--json"}} {
 		t.Run(strings.Join(format, " "), func(t *testing.T) {
-			home := newHome(t)
+			home := newTestHome(t)
 			chdirToUnsearchableFolder(t)
 
-			exitCode, stdout, stderr := runSyncFrom(t, "x.sqlite", format...)
+			exitCode, stdout, stderr := runSyncFrom(t, home, "x.sqlite", format...)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -96,8 +99,9 @@ func Test_run_sync_from_a_relative_path_refuses_when_the_working_directory_canno
 
 // Case-insensitive volumes resolve the lower-case name too: only the recorded path tells them apart.
 func Test_run_sync_from_an_id_rebuilds_the_store_from_an_upper_case_sqlite_snapshot(t *testing.T) {
-	home := newHome(t)
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
+	t.Parallel()
+	home := newTestHome(t)
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
 	snapshotsDir := filepath.Join(storeDirUnder(home), "snapshots")
 	lower := onlyFileWithSuffix(t, snapshotsDir, ".sqlite")
 	id := snapshotID(lower)
@@ -106,12 +110,12 @@ func Test_run_sync_from_an_id_rebuilds_the_store_from_an_upper_case_sqlite_snaps
 	require.Contains(t, dirNames(t, snapshotsDir), id+".SQLITE")
 	require.NoError(t, os.Remove(storePathUnder(home)))
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--from", id})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", id})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, map[string]string{"1": upper}, importRunQuery(t, home, "SELECT CAST(id AS VARCHAR), snapshot_path FROM import_runs"))
 	var status, statusErr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"status", "--json"}, &status, &statusErr), statusErr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"status", "--json"}, &status, &statusErr), statusErr.String())
 	var parsed struct {
 		Snapshot struct {
 			Path string `json:"path"`
@@ -198,15 +202,15 @@ func Test_run_sync_from_a_path_finds_its_snapshot_and_manifest_in_any_letter_cas
 	for _, c := range cases {
 		for _, format := range [][]string{nil, {"--json"}} {
 			t.Run(c.name+" "+strings.Join(format, " "), func(t *testing.T) {
-				home := newHome(t)
-				syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
+				home := newTestHome(t)
+				syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
 				dir := filepath.Join(storeDirUnder(home), "snapshots")
 				id := snapshotID(onlyFileWithSuffix(t, dir, ".sqlite"))
 				from, recorded := c.arrange(t, home, dir, id)
 				require.Equal(t, c.wantNames(id), dirNames(t, dir))
 				require.NoError(t, os.Remove(storePathUnder(home)))
 
-				exitCode, stdout, stderr := runSyncFrom(t, from, format...)
+				exitCode, stdout, stderr := runSyncFrom(t, home, from, format...)
 
 				require.Equal(t, 0, exitCode, stderr)
 				assert.NotEmpty(t, stdout)
@@ -220,6 +224,7 @@ func Test_run_sync_from_a_path_finds_its_snapshot_and_manifest_in_any_letter_cas
 // Each path-fault row's setup leaves no manifest file at all: that absence
 // proves the path pre-check runs before any manifest read is attempted.
 func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(t *testing.T) (home, from string)
@@ -229,7 +234,7 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 			name: "a path that does not exist",
 			setup: func(t *testing.T) (string, string) {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				snapshotsDir := snapshotsDir(home)
 				return home, filepath.Join(snapshotsDir, "20260927T143005Z.sqlite")
 			},
@@ -242,7 +247,7 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 			name: "a directory",
 			setup: func(t *testing.T) (string, string) {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				snapshotsDir := snapshotsDir(home)
 				dir := filepath.Join(snapshotsDir, "20260927T143005Z.sqlite")
 				require.NoError(t, os.MkdirAll(dir, 0o700))
@@ -259,7 +264,7 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 			name: "a .quicken bundle",
 			setup: func(t *testing.T) (string, string) {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				bundle := v9fixture.OpenBundle(t, t.TempDir())
 				return home, bundle.Dir
 			},
@@ -273,7 +278,7 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 			name: "a file with no manifest",
 			setup: func(t *testing.T) (string, string) {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				snapshotsDir := snapshotsDir(home)
 				require.NoError(t, os.MkdirAll(snapshotsDir, 0o700))
 				require.NoError(t, os.WriteFile(filepath.Join(snapshotsDir, "20260927T143005Z.sqlite"), []byte("x"), 0o600))
@@ -294,7 +299,7 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 				if os.Geteuid() == 0 {
 					t.Skip("root ignores file permissions")
 				}
-				home := newHome(t)
+				home := newTestHome(t)
 				snapshotsDir := snapshotsDir(home)
 				require.NoError(t, os.MkdirAll(snapshotsDir, 0o700))
 				path := filepath.Join(snapshotsDir, "20260927T143005Z.sqlite")
@@ -316,10 +321,10 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 			name: "a snapshot whose hash changed",
 			setup: func(t *testing.T) (string, string) {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 				var stdout, stderr bytes.Buffer
-				require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr))
+				require.Equal(t, 0, runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr))
 				snapshotsDir := snapshotsDir(home)
 				id := snapshotID(onlyFileWithSuffix(t, snapshotsDir, ".sqlite"))
 				manifestPath := filepath.Join(snapshotsDir, id+".json")
@@ -346,9 +351,10 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			home, from := c.setup(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", from})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", from})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -360,9 +366,10 @@ func Test_run_refuses_from_input_that_is_not_a_usable_snapshot(t *testing.T) {
 }
 
 func Test_run_sync_from_an_unknown_id_points_at_quarry_snapshots(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", "20260601T090000Z"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", "20260601T090000Z"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -376,6 +383,7 @@ const (
 )
 
 func Test_run_sync_from_refuses_what_it_cannot_resolve(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		// arrange builds the folders under home and returns the --from value.
@@ -488,10 +496,11 @@ func Test_run_sync_from_refuses_what_it_cannot_resolve(t *testing.T) {
 	for _, c := range cases {
 		for _, format := range [][]string{nil, {"--json"}} {
 			t.Run(c.name+" "+strings.Join(format, " "), func(t *testing.T) {
-				home := newHome(t)
+				t.Parallel()
+				home := newTestHome(t)
 				from := c.arrange(t, home)
 
-				exitCode, stdout, stderr := runSyncFrom(t, from, format...)
+				exitCode, stdout, stderr := runSyncFrom(t, home, from, format...)
 
 				assert.Equal(t, 1, exitCode)
 				assert.Empty(t, stdout)

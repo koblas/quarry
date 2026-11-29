@@ -28,13 +28,15 @@ const (
 )
 
 func Test_run_mcp_query_returns_the_sql_json_document(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	const query = `SELECT 12.50::DECIMAL(18,2) AS amount,
 		170141183460469231731687303715884105727::HUGEINT AS big,
 		42::INTEGER AS count,
 		DATE '2026-09-29' AS day,
 		NULL::VARCHAR AS nothing`
-	ctx, peer := newQueryPeer(t)
-	cliStdout := runSQLJSON(ctx, t, query)
+	ctx, peer := newQueryPeer(t, home)
+	cliStdout := runSQLJSON(ctx, t, home, query)
 
 	result := callQuery(ctx, t, peer, map[string]any{"sql": query})
 	require.NoError(t, peer.session.Close())
@@ -48,9 +50,11 @@ func Test_run_mcp_query_returns_the_sql_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_query_escapes_html_characters_like_the_cli(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	const query = `SELECT '<a&b>' AS html`
-	ctx, peer := newQueryPeer(t)
-	cliStdout := runSQLJSON(ctx, t, query)
+	ctx, peer := newQueryPeer(t, home)
+	cliStdout := runSQLJSON(ctx, t, home, query)
 
 	result := callQuery(ctx, t, peer, map[string]any{"sql": query})
 
@@ -60,7 +64,9 @@ func Test_run_mcp_query_escapes_html_characters_like_the_cli(t *testing.T) {
 }
 
 func Test_run_mcp_query_with_several_statements_returns_the_last_ones_rows(t *testing.T) {
-	ctx, peer := newQueryPeer(t)
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newQueryPeer(t, home)
 
 	result := callQuery(ctx, t, peer, map[string]any{"sql": "SELECT 1 AS a; SELECT 2 AS b"})
 
@@ -77,7 +83,9 @@ func Test_run_mcp_query_with_several_statements_returns_the_last_ones_rows(t *te
 	assert.JSONEq(t, "[2]", string(doc.Rows[0]))
 }
 
-func Test_run_mcp_query_over_its_limit_returns_the_first_rows_and_says_so(t *testing.T) {
+func Test_run_mcp_query_over_its_limit_returns_the_first_rows_and_says_so(t *testing.T) { //nolint:tparallel // the subtests share one quarry mcp and read its stderr in turn
+	t.Parallel()
+	home := newTestHome(t)
 	const cutTail = "; the query has more; aggregate or filter in SQL to see the rest"
 	cases := []struct {
 		name          string
@@ -111,7 +119,7 @@ func Test_run_mcp_query_over_its_limit_returns_the_first_rows_and_says_so(t *tes
 			wantRows: 0, wantLimit: 500, wantWarnings: []string{},
 		},
 	}
-	ctx, peer := newQueryPeer(t)
+	ctx, peer := newQueryPeer(t, home)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -136,7 +144,9 @@ func Test_run_mcp_query_over_its_limit_returns_the_first_rows_and_says_so(t *tes
 	}
 }
 
-func Test_run_mcp_query_refuses_what_it_cannot_run(t *testing.T) {
+func Test_run_mcp_query_refuses_what_it_cannot_run(t *testing.T) { //nolint:tparallel // the subtests share one quarry mcp and read its stderr in turn
+	t.Parallel()
+	home := newTestHome(t)
 	source := filepath.Join(t.TempDir(), "in.csv")
 	require.NoError(t, os.WriteFile(source, []byte("n\n1\n"), 0o600))
 	cases := []struct {
@@ -160,7 +170,7 @@ func Test_run_mcp_query_refuses_what_it_cannot_run(t *testing.T) {
 			wantLog: "query failed: a result column has a type quarry cannot print; details went to the client only",
 		},
 	}
-	ctx, peer := newQueryPeer(t)
+	ctx, peer := newQueryPeer(t, home)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -178,8 +188,10 @@ func Test_run_mcp_query_refuses_what_it_cannot_run(t *testing.T) {
 }
 
 func Test_run_mcp_query_logs_no_stored_value_and_no_sql_when_a_cast_of_a_stored_name_fails(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	const query = "SELECT CAST(name AS INTEGER) AS chequing_as_number FROM accounts"
-	ctx, peer := newQueryPeer(t)
+	ctx, peer := newQueryPeer(t, home)
 
 	result := callQuery(ctx, t, peer, map[string]any{"sql": query})
 
@@ -188,21 +200,20 @@ func Test_run_mcp_query_logs_no_stored_value_and_no_sql_when_a_cast_of_a_stored_
 	assert.Equal(t, "quarry: mcp: query: query failed: Conversion Error; details went to the client only\n", peer.stderr.String())
 }
 
-// newQueryPeer syncs the accounts fixture under a fresh HOME and connects a client to quarry mcp.
-func newQueryPeer(t *testing.T) (context.Context, *mcpPeer) {
+// newQueryPeer syncs the accounts fixture under a fresh home and connects a client to quarry mcp.
+func newQueryPeer(t *testing.T, home string) (context.Context, *mcpPeer) {
 	t.Helper()
-	home := newHome(t)
 	syncAccountsFixture(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	t.Cleanup(cancel)
-	return ctx, startMCP(ctx, t, func(*cli.Env) {})
+	return ctx, startMCPIn(ctx, t, home, func(*cli.Env) {})
 }
 
-// runSQLJSON is the stdout of quarry sql --json over the HOME newQueryPeer set.
-func runSQLJSON(ctx context.Context, t *testing.T, query string) string {
+// runSQLJSON is the stdout of quarry sql --json over home.
+func runSQLJSON(ctx context.Context, t *testing.T, home string, query string) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(ctx, []string{"sql", "--json", query}, &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(ctx, home, []string{"sql", "--json", query}, &stdout, &stderr), stderr.String())
 	return stdout.String()
 }
 
@@ -276,10 +287,12 @@ type schemaDocument struct {
 }
 
 func Test_run_mcp_describe_schema_describes_the_store(t *testing.T) {
-	ctx, peer := newDescribePeer(t, describeSchemaRows())
-	wantRelations := sqlRelations(ctx, t)
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newDescribePeer(t, home, describeSchemaRows())
+	wantRelations := sqlRelations(ctx, t, home)
 	var help, helpErr bytes.Buffer
-	require.Equal(t, 0, run(ctx, []string{"sql", "--help"}, &help, &helpErr), helpErr.String())
+	require.Equal(t, 0, runIn(ctx, home, []string{"sql", "--help"}, &help, &helpErr), helpErr.String())
 
 	result := callDescribeSchema(ctx, t, peer)
 	require.NoError(t, peer.session.Close())
@@ -317,7 +330,9 @@ func Test_run_mcp_describe_schema_describes_the_store(t *testing.T) {
 }
 
 func Test_run_mcp_describe_schema_lists_the_first_500_categories_and_says_so(t *testing.T) {
-	ctx, peer := newDescribePeer(t, manyCategoriesRows(describeCategoryCap+1))
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newDescribePeer(t, home, manyCategoriesRows(describeCategoryCap+1))
 
 	result := callDescribeSchema(ctx, t, peer)
 
@@ -375,14 +390,13 @@ func manyCategoriesRows(count int) store.Rows {
 	return rows
 }
 
-// newDescribePeer builds a store of rows under a fresh HOME and connects a client to quarry mcp.
-func newDescribePeer(t *testing.T, rows store.Rows) (context.Context, *mcpPeer) {
+// newDescribePeer builds a store of rows under a fresh home and connects a client to quarry mcp.
+func newDescribePeer(t *testing.T, home string, rows store.Rows) (context.Context, *mcpPeer) {
 	t.Helper()
-	home := newHome(t)
 	replaceStore(t, home, rows)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	t.Cleanup(cancel)
-	return ctx, startMCP(ctx, t, func(*cli.Env) {})
+	return ctx, startMCPIn(ctx, t, home, func(*cli.Env) {})
 }
 
 func callDescribeSchema(ctx context.Context, t *testing.T, peer *mcpPeer) *sdk.CallToolResult {
@@ -399,10 +413,10 @@ type relation struct {
 }
 
 // sqlRelations is every relation of the store's main schema, tables first, as quarry sql sees it.
-func sqlRelations(ctx context.Context, t *testing.T) []relation {
+func sqlRelations(ctx context.Context, t *testing.T, home string) []relation {
 	t.Helper()
 	kinds := map[string]string{"BASE TABLE": "table", "VIEW": "view"}
-	listed := sqlJSONDocument(ctx, t, `SELECT table_name, table_type FROM information_schema.tables
+	listed := sqlJSONDocument(ctx, t, home, `SELECT table_name, table_type FROM information_schema.tables
 		WHERE table_catalog = current_database() AND table_schema = 'main' ORDER BY table_type, table_name`)
 	require.NotEmpty(t, listed.Rows)
 	relations := make([]relation, 0, len(listed.Rows))
@@ -413,7 +427,7 @@ func sqlRelations(ctx context.Context, t *testing.T) []relation {
 		kind := kinds[tableType]
 		require.NotEmpty(t, kind, tableType)
 		var columns []string
-		for _, col := range sqlJSONDocument(ctx, t, "FROM "+name+" LIMIT 0").Columns {
+		for _, col := range sqlJSONDocument(ctx, t, home, "FROM "+name+" LIMIT 0").Columns {
 			columns = append(columns, col.Name+" "+col.Type)
 		}
 		relations = append(relations, relation{Name: name, Kind: kind, Columns: columns})
@@ -429,11 +443,11 @@ type sqlDocument struct {
 	Rows [][]any `json:"rows"`
 }
 
-// sqlJSONDocument is quarry sql --json's document for query over the HOME the test set.
-func sqlJSONDocument(ctx context.Context, t *testing.T, query string) sqlDocument {
+// sqlJSONDocument is quarry sql --json's document for query over home.
+func sqlJSONDocument(ctx context.Context, t *testing.T, home string, query string) sqlDocument {
 	t.Helper()
 	var doc sqlDocument
-	require.NoError(t, json.Unmarshal([]byte(runSQLJSON(ctx, t, query)), &doc))
+	require.NoError(t, json.Unmarshal([]byte(runSQLJSON(ctx, t, home, query)), &doc))
 	return doc
 }
 

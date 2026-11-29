@@ -17,6 +17,7 @@ import (
 const searchLogPrefix = "quarry: mcp: search_transactions: "
 
 func Test_run_mcp_search_transactions_returns_the_search_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		cliArgs   []string
@@ -43,6 +44,7 @@ func Test_run_mcp_search_transactions_returns_the_search_json_document(t *testin
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: replaceSearchStore, cliArgs: c.cliArgs, tool: "search_transactions", arguments: c.arguments,
 			})
@@ -54,6 +56,7 @@ func Test_run_mcp_search_transactions_returns_the_search_json_document(t *testin
 }
 
 func Test_run_mcp_search_transactions_cuts_to_its_limit_with_the_mcp_cut_line(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		arguments  map[string]any
@@ -73,11 +76,12 @@ func Test_run_mcp_search_transactions_cuts_to_its_limit_with_the_mcp_cut_line(t 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, searchRows([]store.Account{chequingAccount("acct-chq", 1)}, nil, manySearchTxns(501)...))
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "search_transactions", Arguments: c.arguments})
 			require.NoError(t, err)
@@ -114,11 +118,11 @@ const (
 // everything the server wrote to stderr.
 func callSearchRefused(t *testing.T, arguments map[string]any) (*sdk.CallToolResult, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceSearchStore(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startClockedMCP(ctx, t)
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "search_transactions", Arguments: arguments})
 	require.NoError(t, err)
@@ -130,7 +134,9 @@ func callSearchRefused(t *testing.T, arguments map[string]any) (*sdk.CallToolRes
 }
 
 func Test_run_mcp_search_transactions_refuses_bad_input_without_the_callers_values_on_stderr(t *testing.T) {
+	t.Parallel()
 	t.Run("handler refusals", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name       string
 			arguments  map[string]any
@@ -186,6 +192,7 @@ func Test_run_mcp_search_transactions_refuses_bad_input_without_the_callers_valu
 
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				result, stderr := callSearchRefused(t, c.arguments)
 
 				assert.Equal(t, c.wantText, textOf(result))
@@ -195,6 +202,7 @@ func Test_run_mcp_search_transactions_refuses_bad_input_without_the_callers_valu
 	})
 
 	t.Run("schema refusals", func(t *testing.T) {
+		t.Parallel()
 		cases := []struct {
 			name      string
 			arguments map[string]any
@@ -209,6 +217,7 @@ func Test_run_mcp_search_transactions_refuses_bad_input_without_the_callers_valu
 
 		for _, c := range cases {
 			t.Run(c.name, func(t *testing.T) {
+				t.Parallel()
 				result, stderr := callSearchRefused(t, c.arguments)
 
 				assert.Contains(t, textOf(result), c.wantField)
@@ -219,6 +228,7 @@ func Test_run_mcp_search_transactions_refuses_bad_input_without_the_callers_valu
 }
 
 func Test_run_mcp_search_transactions_refuses_in_the_ruled_order(t *testing.T) {
+	t.Parallel()
 	const amountHint = `is not an amount; use digits with up to 2 decimals and no sign, such as "25" or "19.99"`
 	cases := []struct {
 		name       string
@@ -244,6 +254,7 @@ func Test_run_mcp_search_transactions_refuses_in_the_ruled_order(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			result, stderr := callSearchRefused(t, c.arguments)
 
 			assert.Equal(t, c.wantText, textOf(result))
@@ -253,13 +264,14 @@ func Test_run_mcp_search_transactions_refuses_in_the_ruled_order(t *testing.T) {
 }
 
 func Test_run_mcp_search_transactions_over_stdio_answers_invalid_utf8_text_with_a_result(t *testing.T) {
+	t.Parallel()
 	const (
 		initialize  = `{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"raw","version":"0"}}}` + "\n"
 		initialized = `{"jsonrpc":"2.0","method":"notifications/initialized"}` + "\n"
 		callPrefix  = `{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"search_transactions","arguments":{"text":"`
 		callSuffix  = `"}}}` + "\n"
 	)
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceSearchStore(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
@@ -268,7 +280,7 @@ func Test_run_mcp_search_transactions_over_stdio_answers_invalid_utf8_text_with_
 	var stderr bytes.Buffer
 	exit := make(chan int, 1)
 	go func() {
-		env := testEnv(fromServer, &stderr)
+		env := testEnvIn(home, fromServer, &stderr)
 		env.Stdin = serverStdin
 		exit <- runWith(ctx, []string{"mcp"}, env)
 		_ = fromServer.Close()

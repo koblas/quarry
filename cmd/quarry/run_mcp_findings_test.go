@@ -20,6 +20,7 @@ import (
 const anomaliesLogPrefix = "quarry: mcp: anomalies: "
 
 func Test_run_mcp_anomalies_returns_the_anomalies_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		store     func(*testing.T, string)
@@ -52,6 +53,7 @@ func Test_run_mcp_anomalies_returns_the_anomalies_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, config: c.config, cliArgs: c.cliArgs, tool: "anomalies", arguments: c.arguments,
 			})
@@ -63,11 +65,12 @@ func Test_run_mcp_anomalies_returns_the_anomalies_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_anomalies_refuses_a_future_since_in_its_own_words(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startClockedMCP(ctx, t)
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{
 		Name: "anomalies", Arguments: map[string]any{"since": "2099"},
@@ -89,6 +92,7 @@ const (
 )
 
 func Test_run_mcp_recurring_charges_returns_the_recurring_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		store     func(*testing.T, string)
@@ -121,6 +125,7 @@ func Test_run_mcp_recurring_charges_returns_the_recurring_json_document(t *testi
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, config: c.config, cliArgs: c.cliArgs, tool: "recurring_charges", arguments: c.arguments,
 			})
@@ -132,11 +137,12 @@ func Test_run_mcp_recurring_charges_returns_the_recurring_json_document(t *testi
 }
 
 func Test_run_mcp_recurring_charges_refuses_a_future_since_in_its_own_words(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startClockedMCP(ctx, t)
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{
 		Name: "recurring_charges", Arguments: map[string]any{"since": "2099"},
@@ -151,6 +157,7 @@ func Test_run_mcp_recurring_charges_refuses_a_future_since_in_its_own_words(t *t
 }
 
 func Test_run_mcp_recurring_charges_words_its_left_out_warnings_with_the_tool_name(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: populatedAnalysisStore, tool: "recurring_charges",
 		cliArgs:   []string{"recurring", "--account", "Linked", "--account", "Old Card"},
@@ -168,8 +175,10 @@ const (
 )
 
 func Test_run_mcp_data_quality_returns_the_first_50_open_findings_with_the_ruled_warnings(t *testing.T) {
-	ctx, peer := newStatusPeer(t, syncManyUncategorizedPayees)
-	oracle := findingsJSON(ctx, t)
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, syncManyUncategorizedPayees)
+	oracle := findingsJSON(ctx, t, home)
 	require.EqualValues(t, uncategorizedPayees+1, oracle.Counts["open"])
 	require.Len(t, oracle.Findings, uncategorizedPayees+1)
 	heavyID := oracle.Findings[0]["id"]
@@ -194,13 +203,15 @@ func Test_run_mcp_data_quality_returns_the_first_50_open_findings_with_the_ruled
 }
 
 func Test_run_mcp_data_quality_leaves_out_an_account_the_config_classifies(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	var siblingID string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, home string) {
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, home string) {
 		t.Helper()
 		b := v9fixture.NewBuilder()
 		listedPK := b.Account(v9fixture.AccountRow{Name: "Questrade TFSA", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 		siblingPK := b.Account(v9fixture.AccountRow{Name: "Questrade Margin", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
-		syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+		syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 		siblingID = fmt.Sprintf("acct-%d", siblingPK)
 		writeConfig(t, home, fmt.Sprintf("[accounts]\nregistered = [\"acct-%d\"]\n", listedPK))
 	})
@@ -218,15 +229,15 @@ func Test_run_mcp_data_quality_leaves_out_an_account_the_config_classifies(t *te
 }
 
 func Test_run_mcp_data_quality_refuses_an_unreadable_config(t *testing.T) {
-	var home string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, h string) {
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, h string) {
 		t.Helper()
-		home = h
 		syncStatusFindingsFixture(t, h)
 	})
 	writeConfig(t, home, "snapshots.keep = 0\n")
 	var cliStdout, cliStderr bytes.Buffer
-	require.Equal(t, 1, run(ctx, []string{"findings"}, &cliStdout, &cliStderr))
+	require.Equal(t, 1, runIn(ctx, home, []string{"findings"}, &cliStdout, &cliStderr))
 	refusal := strings.TrimSuffix(strings.TrimPrefix(cliStderr.String(), "quarry: "), "\n")
 
 	result := callDataQuality(ctx, t, peer, map[string]any{})
@@ -260,7 +271,7 @@ func syncManyUncategorizedPayees(t *testing.T, home string) {
 	for range heavyPayeeEntries {
 		b.Entry(v9fixture.EntryRow{Parent: heavy, Amount: "-10.00"})
 	}
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 }
 
 // lettersOnlyPayee names payee i by two letters, so no two payee keys agree and none contains a digit.
@@ -282,10 +293,10 @@ func cutFindings(findings []map[string]any, limit, itemCap int) []map[string]any
 	return kept
 }
 
-// findingsJSON is quarry findings --json's document over the HOME the test set.
-func findingsJSON(ctx context.Context, t *testing.T) dataQualityDocument {
+// findingsJSON is quarry findings --json's document over home.
+func findingsJSON(ctx context.Context, t *testing.T, home string) dataQualityDocument {
 	t.Helper()
-	exitCode, stdout, stderr := runCapture(ctx, []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"findings", "--json"})
 	require.Equal(t, 0, exitCode, strings.TrimSpace(stderr.String()))
 	var doc dataQualityDocument
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
@@ -293,11 +304,13 @@ func findingsJSON(ctx context.Context, t *testing.T) dataQualityDocument {
 }
 
 func Test_run_mcp_sync_status_returns_the_status_json_document(t *testing.T) {
-	ctx, peer := newStatusPeer(t, func(t *testing.T, home string) {
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, home string) {
 		t.Helper()
 		syncStatusFindingsFixture(t, home)
 	})
-	cliStdout := statusJSON(ctx, t)
+	cliStdout := statusJSON(ctx, t, home)
 
 	result := callSyncStatus(ctx, t, peer)
 	require.NoError(t, peer.session.Close())
@@ -311,15 +324,15 @@ func Test_run_mcp_sync_status_returns_the_status_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_sync_status_answers_when_the_config_is_unreadable(t *testing.T) {
+	t.Parallel()
 	const problem = "snapshots.keep must be a whole number of 1 or more, got 0"
-	var home string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, h string) {
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, h string) {
 		t.Helper()
-		home = h
 		duplicate := syncStatusFindingsFixture(t, h)
 		writeConfig(t, h, fmt.Sprintf("[snapshots]\nkeep = 0\n[findings]\nignore = [%q]\n", duplicate))
 	})
-	cliStdout := statusJSON(ctx, t)
+	cliStdout := statusJSON(ctx, t, home)
 
 	result := callSyncStatus(ctx, t, peer)
 
@@ -333,18 +346,20 @@ func Test_run_mcp_sync_status_answers_when_the_config_is_unreadable(t *testing.T
 }
 
 func Test_run_mcp_sync_status_sees_a_sync_between_calls(t *testing.T) {
+	t.Parallel()
 	t.Run("a re-sync shows the new store", func(t *testing.T) {
-		home := newHome(t)
+		t.Parallel()
+		home := newTestHome(t)
 		snapshots := filepath.Join(storeDirUnder(home), "snapshots")
 		exitCode, _, stderr := syncNewBundle(t, home, "DocumentsA", accountsBuilder("Chequing"))
 		require.Equal(t, 0, exitCode, stderr)
 		firstSnapshotID := snapshotID(onlyFileWithSuffix(t, snapshots, ".sqlite"))
 		exitCode, _, stderr = syncNewBundle(t, home, "DocumentsB", accountsBuilder("Chequing", "Savings"))
 		require.Equal(t, 0, exitCode, stderr)
-		ctx, peer := startStatusPeer(t)
+		ctx, peer := startStatusPeerIn(t, home)
 		before := readSyncStatus(ctx, t, peer)
 
-		exitCode, _, stderr = runSyncFrom(t, firstSnapshotID)
+		exitCode, _, stderr = runSyncFrom(t, home, firstSnapshotID)
 		require.Equal(t, 0, exitCode, stderr)
 		result := callSyncStatus(ctx, t, peer)
 
@@ -354,13 +369,14 @@ func Test_run_mcp_sync_status_sees_a_sync_between_calls(t *testing.T) {
 		assert.Equal(t, 2, before.Store.Rows.Accounts)
 		assert.Equal(t, 1, after.Store.Rows.Accounts)
 		assert.NotEqual(t, before.Snapshot.ID, after.Snapshot.ID)
-		assert.Equal(t, compactJSON(t, statusJSON(ctx, t)), textOf(result))
+		assert.Equal(t, compactJSON(t, statusJSON(ctx, t, home)), textOf(result))
 	})
 
 	t.Run("the config is read on every call", func(t *testing.T) {
-		home := newHome(t)
+		t.Parallel()
+		home := newTestHome(t)
 		duplicate := syncStatusFindingsFixture(t, home)
-		ctx, peer := startStatusPeer(t)
+		ctx, peer := startStatusPeerIn(t, home)
 		before := readSyncStatus(ctx, t, peer)
 
 		writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%q]\n", duplicate))
@@ -375,14 +391,15 @@ func Test_run_mcp_sync_status_sees_a_sync_between_calls(t *testing.T) {
 }
 
 func Test_run_mcp_sync_status_refuses_a_store_without_an_import_run(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	editStore(t, home, "DELETE FROM import_runs")
 	var cliStdout, cliStderr bytes.Buffer
-	require.Equal(t, 1, run(t.Context(), []string{"status"}, &cliStdout, &cliStderr))
+	require.Equal(t, 1, runIn(t.Context(), home, []string{"status"}, &cliStdout, &cliStderr))
 	refusal := strings.TrimSuffix(strings.TrimPrefix(cliStderr.String(), "quarry: "), "\n")
 	at := abbreviated(t, storePathUnder(home), home)
-	ctx, peer := startStatusPeer(t)
+	ctx, peer := startStatusPeerIn(t, home)
 
 	result := callSyncStatus(ctx, t, peer)
 	require.NoError(t, peer.session.Close())
@@ -404,10 +421,10 @@ func accountsBuilder(names ...string) *v9fixture.Builder {
 	return b
 }
 
-// statusJSON is quarry status --json's stdout over the HOME the test set.
-func statusJSON(ctx context.Context, t *testing.T) string {
+// statusJSON is quarry status --json's stdout over home.
+func statusJSON(ctx context.Context, t *testing.T, home string) string {
 	t.Helper()
-	exitCode, stdout, stderr := runCapture(ctx, []string{"status", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"status", "--json"})
 	require.Equal(t, 0, exitCode, strings.TrimSpace(stderr.String()))
 	return stdout.String()
 }

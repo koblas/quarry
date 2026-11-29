@@ -140,6 +140,7 @@ func readLineWithDeadline(t *testing.T, r *bufio.Reader, timeout time.Duration) 
 var errBoom = errors.New("boom")
 
 func Test_exitCode_is_1_and_prints_only_an_error_not_already_reported(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		err        error
@@ -151,6 +152,7 @@ func Test_exitCode_is_1_and_prints_only_an_error_not_already_reported(t *testing
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			var stderr bytes.Buffer
 
 			code := exitCode(c.err, &stderr)
@@ -162,6 +164,7 @@ func Test_exitCode_is_1_and_prints_only_an_error_not_already_reported(t *testing
 }
 
 func Test_buildVersion_resolves_the_build_infos_version(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		info *debug.BuildInfo
@@ -185,6 +188,7 @@ func Test_buildVersion_resolves_the_build_infos_version(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, c.want, buildVersion(c.info))
 		})
 	}

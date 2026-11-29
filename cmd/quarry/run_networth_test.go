@@ -35,10 +35,10 @@ func netWorthNativeLine(typ, currency, balance string) string {
 	return netWorthNativeRowOf(11, typ, currency, balance)
 }
 
-// seedNetWorthStore builds the net worth store (CAD and USD accounts, a USD brokerage, a USD rate from March 10) under a temp HOME.
-func seedNetWorthStore(t *testing.T) {
+// seedNetWorthStore builds the net worth store (CAD and USD accounts, a USD brokerage, a USD rate from March 10) under a fresh home.
+func seedNetWorthStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	march := func(d int) time.Time { return day(2026, time.March, d) }
 	card := store.Account{ID: "acct-card", SourceID: 3, Name: "Card", Type: "credit_card", Currency: "CAD", Active: true}
 	closed := closedAccount(chequingAccount("acct-closed", 5))
@@ -72,12 +72,14 @@ func seedNetWorthStore(t *testing.T) {
 	})
 	rows.Splits = append(rows.Splits, store.Split{ID: "split-inv-vti", SourceID: 99, TransactionID: "txn-inv-vti", Amount: -10_000})
 	replaceStoreWithRates(t, home, rows, usdRate(march(10), 1_360_000))
+	return home
 }
 
 func Test_run_networth_prints_todays_balances_by_type_and_currency_with_a_total_in_the_reporting_currency(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t)
+	stdout, stderr := mustRunNetWorth(t, home)
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Net worth on 2026-03-12, amounts in CAD\n\n"+
@@ -91,9 +93,10 @@ func Test_run_networth_prints_todays_balances_by_type_and_currency_with_a_total_
 }
 
 func Test_run_networth_lists_cad_and_usd_separately_with_one_total_each_in_native_mode(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--currency", "native")
+	stdout, stderr := mustRunNetWorth(t, home, "--currency", "native")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Net worth on 2026-03-12\n\n"+
@@ -130,9 +133,9 @@ func netWorthAsOfRefusal(flag, value string) string {
 
 // seedNetWorthAsOfStore builds a store with CAD, USD, closed and brokerage activity on both sides of 2025-12-31,
 // and USD rates from 2025-12-01 (1.36) and 2026-01-20 (1.50).
-func seedNetWorthAsOfStore(t *testing.T) {
+func seedNetWorthAsOfStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	closed := closedAccount(chequingAccount("acct-closed", 3))
 	closed.Name = "Old Chequing"
 	rows := spendRows(
@@ -162,9 +165,11 @@ func seedNetWorthAsOfStore(t *testing.T) {
 	rows.Splits = append(rows.Splits, store.Split{ID: "split-inv-acme", SourceID: 99, TransactionID: "txn-inv-acme", Amount: -10_000})
 	replaceStoreWithRates(t, home, rows,
 		usdRate(day(2025, time.December, 1), 1_360_000), usdRate(day(2026, time.January, 20), 1_500_000))
+	return home
 }
 
 func Test_run_networth_refuses_a_future_as_of_a_future_since_and_as_of_with_since(t *testing.T) {
+	t.Parallel()
 	refusals := []struct {
 		name       string
 		args       []string
@@ -184,9 +189,10 @@ func Test_run_networth_refuses_a_future_as_of_a_future_since_and_as_of_with_sinc
 	}
 	for _, c := range refusals {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth"}, c.args...), holdingsClock())
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -195,9 +201,10 @@ func Test_run_networth_refuses_a_future_as_of_a_future_since_and_as_of_with_sinc
 	}
 
 	t.Run("a future as-of with --json prints nothing to stdout", func(t *testing.T) {
-		t.Setenv("HOME", t.TempDir())
+		t.Parallel()
+		home := t.TempDir()
 
-		exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"networth", "--as-of", "2027", "--json"}, holdingsClock())
+		exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"networth", "--as-of", "2027", "--json"}, holdingsClock())
 
 		assert.Equal(t, 2, exitCode)
 		assert.Empty(t, stdout.String())
@@ -214,9 +221,10 @@ func Test_run_networth_refuses_a_future_as_of_a_future_since_and_as_of_with_sinc
 	}
 	for _, c := range controls {
 		t.Run(c.name, func(t *testing.T) {
-			seedNetWorthHistoryStore(t)
+			t.Parallel()
+			home := seedNetWorthHistoryStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth"}, c.args...), holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -226,11 +234,13 @@ func Test_run_networth_refuses_a_future_as_of_a_future_since_and_as_of_with_sinc
 }
 
 func Test_run_networth_values_every_counted_account_on_the_as_of_day(t *testing.T) {
+	t.Parallel()
 	for _, asOf := range []string{"2025-12", "2025-12-31"} {
 		t.Run("as of "+asOf, func(t *testing.T) {
-			seedNetWorthAsOfStore(t)
+			t.Parallel()
+			home := seedNetWorthAsOfStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"networth", "--as-of", asOf}, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"networth", "--as-of", asOf}, holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -246,9 +256,10 @@ func Test_run_networth_values_every_counted_account_on_the_as_of_day(t *testing.
 }
 
 func Test_run_networth_lists_each_currency_on_the_as_of_day_in_native_mode(t *testing.T) {
-	seedNetWorthAsOfStore(t)
+	t.Parallel()
+	home := seedNetWorthAsOfStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2025-12", "--currency", "native")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2025-12", "--currency", "native")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Net worth on 2025-12-31\n\n"+
@@ -262,9 +273,10 @@ func Test_run_networth_lists_each_currency_on_the_as_of_day_in_native_mode(t *te
 }
 
 func Test_run_networth_json_as_of_sets_the_day_and_leaves_since_and_until_null(t *testing.T) {
-	seedNetWorthAsOfStore(t)
+	t.Parallel()
+	home := seedNetWorthAsOfStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--as-of", "2025-12", "--json")
+	stdout, _ := mustRunNetWorth(t, home, "--as-of", "2025-12", "--json")
 
 	var got struct {
 		AsOf  *string `json:"as_of"`
@@ -294,25 +306,28 @@ const (
 )
 
 // seedUncountedOnlyStore builds a store whose only transaction is in an account left out of Quicken's reports.
-func seedUncountedOnlyStore(t *testing.T) {
+func seedUncountedOnlyStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	notInReports := chequingAccount("acct-out", 1)
 	notInReports.NotInReports = true
 	replaceStore(t, home, spendRows([]store.Account{notInReports},
 		spendSplit{id: "out", account: "acct-out", currency: "CAD", day: day(2026, time.January, 5), cents: 500}))
+	return home
 }
 
 func Test_run_networth_before_the_first_transaction_prints_the_caption_and_the_first_balance_warning(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-03-01")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-01")
 
 	assert.Equal(t, "Net worth on 2026-03-01, amounts in CAD\n\nType  Currency  Balance  In CAD\n", stdout)
 	assert.Equal(t, beforeSnapshotWarning, stderr)
 }
 
 func Test_run_networth_before_the_first_transaction_lists_each_month_end_without_a_total_and_warns(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -341,9 +356,10 @@ func Test_run_networth_before_the_first_transaction_lists_each_month_end_without
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedNetWorthStore(t)
+			t.Parallel()
+			home := seedNetWorthStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth"}, c.args...), holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, c.wantStdout, stdout.String())
@@ -353,6 +369,7 @@ func Test_run_networth_before_the_first_transaction_lists_each_month_end_without
 }
 
 func Test_run_networth_json_before_the_first_transaction_keeps_the_empty_dates_and_carries_the_warning(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		args     []string
@@ -384,9 +401,10 @@ func Test_run_networth_json_before_the_first_transaction_keeps_the_empty_dates_a
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedNetWorthStore(t)
+			t.Parallel()
+			home := seedNetWorthStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth", "--json"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth", "--json"}, c.args...), holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			var got map[string]any
@@ -400,6 +418,7 @@ func Test_run_networth_json_before_the_first_transaction_keeps_the_empty_dates_a
 }
 
 func Test_run_networth_says_no_account_in_the_reports_has_data_when_only_an_uncounted_account_does(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -423,9 +442,10 @@ func Test_run_networth_says_no_account_in_the_reports_has_data_when_only_an_unco
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedUncountedOnlyStore(t)
+			t.Parallel()
+			home := seedUncountedOnlyStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth"}, c.args...), holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth"}, c.args...), holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, c.wantStdout, stdout.String())
@@ -435,9 +455,10 @@ func Test_run_networth_says_no_account_in_the_reports_has_data_when_only_an_unco
 }
 
 func Test_run_networth_on_the_first_balance_day_does_not_say_no_account_has_a_balance(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-03-02")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-02")
 
 	assert.Contains(t, stdout, "chequing")
 	assert.NotContains(t, stderr, "no account has a balance")
@@ -448,17 +469,17 @@ func netWorthHistoryLine(monthEnd, chequing, creditCard, total string) string {
 	return fmt.Sprintf("%-10s  %8s  %11s  %8s\n", monthEnd, chequing, creditCard, total)
 }
 
-// seedNetWorthHistoryStore builds the store under a temp HOME with CAD chequing, a CAD credit card and USD
+// seedNetWorthHistoryStore builds the store under a fresh home with CAD chequing, a CAD credit card and USD
 // chequing, each with a balance on 2026-01-31, 2026-02-28 and 2026-03-12; the USD rate is 1.36 from January 2.
-func seedNetWorthHistoryStore(t *testing.T) {
+func seedNetWorthHistoryStore(t *testing.T) string {
 	t.Helper()
-	seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.January, 2), 1_360_000))
+	return seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.January, 2), 1_360_000))
 }
 
 // seedNetWorthHistoryStoreWithRates is seedNetWorthHistoryStore holding rates, none when none are given.
-func seedNetWorthHistoryStoreWithRates(t *testing.T, rates ...store.Rate) {
+func seedNetWorthHistoryStoreWithRates(t *testing.T, rates ...store.Rate) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	card := store.Account{ID: "acct-card", SourceID: 3, Name: "Card", Type: "credit_card", Currency: "CAD", Active: true}
 	rows := spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2), card},
@@ -472,12 +493,14 @@ func seedNetWorthHistoryStoreWithRates(t *testing.T, rates ...store.Rate) {
 		spendSplit{id: "card-mar", account: "acct-card", currency: "CAD", day: day(2026, time.March, 8), cents: -5_000},
 	)
 	replaceStoreWithRates(t, home, rows, rates...)
+	return home
 }
 
 func Test_run_networth_lists_each_month_end_with_a_column_per_type_ending_with_today(t *testing.T) {
-	seedNetWorthHistoryStore(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--since", "2026-01", "--until", "2027")
+	stdout, stderr := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2027")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Net worth at each month end 2026-01-31 to 2026-03-12, amounts in CAD\n\n"+
@@ -493,8 +516,9 @@ func netWorthHistoryNativeLine(monthEnd, currency, chequing, creditCard, total s
 	return fmt.Sprintf("%-10s  %-8s  %8s  %11s  %6s\n", monthEnd, currency, chequing, creditCard, total)
 }
 
-// HOME holds no store: exit 2 (not the missing-store 1) shows each check runs first.
+// The home holds no store: exit 2 (not the missing-store 1) shows each check runs first.
 func Test_run_networth_rejects_a_period_it_cannot_list(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -524,9 +548,10 @@ func Test_run_networth_rejects_a_period_it_cannot_list(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), c.args, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, c.args, holdingsClock())
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -536,9 +561,10 @@ func Test_run_networth_rejects_a_period_it_cannot_list(t *testing.T) {
 }
 
 func Test_run_networth_lists_from_january_first_when_only_until_is_given(t *testing.T) {
-	seedNetWorthHistoryStore(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--until", "2026-02")
+	stdout, _ := mustRunNetWorth(t, home, "--until", "2026-02")
 
 	assert.Equal(t, "Net worth at each month end 2026-01-31 to 2026-02-28, amounts in CAD\n\n"+
 		netWorthHistoryLine("Month end", "chequing", "credit_card", "Total")+
@@ -548,9 +574,10 @@ func Test_run_networth_lists_from_january_first_when_only_until_is_given(t *test
 }
 
 func Test_run_networth_lists_only_today_when_the_since_is_in_this_month(t *testing.T) {
-	seedNetWorthHistoryStore(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--since", "2026-03-05")
+	stdout, _ := mustRunNetWorth(t, home, "--since", "2026-03-05")
 
 	assert.Equal(t, "Net worth at each month end 2026-03-12 to 2026-03-12, amounts in CAD\n\n"+
 		netWorthHistoryLine("Month end", "chequing", "credit_card", "Total")+
@@ -559,9 +586,10 @@ func Test_run_networth_lists_only_today_when_the_since_is_in_this_month(t *testi
 }
 
 func Test_run_networth_lists_one_line_per_currency_with_a_total_each_in_native_mode(t *testing.T) {
-	seedNetWorthHistoryStore(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--since", "2026-01", "--until", "2026-01", "--currency", "native")
+	stdout, _ := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2026-01", "--currency", "native")
 
 	assert.Equal(t, "Net worth at each month end 2026-01-31 to 2026-01-31\n\n"+
 		netWorthHistoryNativeLine("Month end", "Currency", "chequing", "credit_card", "Total")+
@@ -571,9 +599,10 @@ func Test_run_networth_lists_one_line_per_currency_with_a_total_each_in_native_m
 }
 
 func Test_run_networth_json_history_names_the_period_and_every_month_end(t *testing.T) {
-	seedNetWorthHistoryStore(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--json", "--since", "2026-01", "--until", "2027")
+	stdout, _ := mustRunNetWorth(t, home, "--json", "--since", "2026-01", "--until", "2027")
 
 	var got struct {
 		AsOf  *string `json:"as_of"`
@@ -601,25 +630,25 @@ const (
 		`so its value is left out of "Brokerage"'s balance`
 )
 
-// seedLeftOutHoldingsStore stores leftOutHoldingsRows under a fresh HOME.
+// seedLeftOutHoldingsStore stores leftOutHoldingsRows under a fresh home.
 func seedLeftOutHoldingsStore(t *testing.T) string {
 	t.Helper()
 	return seedLeftOutHoldingsRows(t, leftOutHoldingsRows())
 }
 
-// seedLeftOutHoldingsRows stores rows under a fresh HOME, which it returns.
+// seedLeftOutHoldingsRows stores rows under a fresh home, which it returns.
 func seedLeftOutHoldingsRows(t *testing.T, rows store.Rows) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 	return home
 }
 
 // mustRunNetWorth runs networth with args at holdingsClock and returns its stdout and stderr.
-func mustRunNetWorth(t *testing.T, args ...string) (string, string) {
+func mustRunNetWorth(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"networth"}, args...), holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"networth"}, args...), holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
@@ -647,11 +676,12 @@ func leftOutHoldingsRows() store.Rows {
 
 // accounts reads today from the store's own clock, so its as-of date is matched, not pinned.
 func Test_run_networth_warns_about_each_holding_it_leaves_out_and_accounts_gives_the_same_lines(t *testing.T) {
-	seedLeftOutHoldingsStore(t)
+	t.Parallel()
+	home := seedLeftOutHoldingsStore(t)
 	var netWorthOut, netWorthErr, accountsOut, accountsErr bytes.Buffer
 
-	netWorthExit := runWith(context.Background(), []string{"networth"}, spendEnvAt(&netWorthOut, &netWorthErr, holdingsClock()))
-	accountsExit := runWith(context.Background(), []string{"accounts"}, spendEnvAt(&accountsOut, &accountsErr, holdingsClock()))
+	netWorthExit := runWith(context.Background(), []string{"networth"}, spendEnvAtIn(home, &netWorthOut, &netWorthErr, holdingsClock()))
+	accountsExit := runWith(context.Background(), []string{"accounts"}, spendEnvAtIn(home, &accountsOut, &accountsErr, holdingsClock()))
 
 	require.Equal(t, 0, netWorthExit, netWorthErr.String())
 	assert.Equal(t, leftOutNoPriceLine+"\n"+leftOutNoCurrencyLine+"\n"+leftOutOtherCurrencyLine+"\n", netWorthErr.String())
@@ -664,11 +694,12 @@ func Test_run_networth_warns_about_each_holding_it_leaves_out_and_accounts_gives
 }
 
 func Test_run_networth_history_counts_the_month_ends_on_which_an_account_held_an_unpriced_security(t *testing.T) {
+	t.Parallel()
 	rows := leftOutHoldingsRows()
 	rows.InvestmentTransactions[3].Date = time.Date(2026, time.January, 15, 0, 0, 0, 0, time.UTC)
-	seedLeftOutHoldingsRows(t, rows)
+	home := seedLeftOutHoldingsRows(t, rows)
 
-	_, stderr := mustRunNetWorth(t, "--since", "2026-01", "--until", "2027")
+	_, stderr := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2027")
 
 	assert.Equal(t, `quarry: warning: "Brokerage" holds a security with no price on 3 of the month ends listed, `+
 		`so its balance leaves it out on those days; enter prices in Quicken, then run quarry sync`+"\n"+
@@ -676,10 +707,11 @@ func Test_run_networth_history_counts_the_month_ends_on_which_an_account_held_an
 }
 
 func Test_run_networth_json_lists_the_config_warning_before_the_holdings_warnings(t *testing.T) {
+	t.Parallel()
 	home := seedLeftOutHoldingsStore(t)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	stdout, stderr := mustRunNetWorth(t, "--json")
+	stdout, stderr := mustRunNetWorth(t, home, "--json")
 
 	var got struct {
 		Warnings []string `json:"warnings"`
@@ -694,17 +726,19 @@ func Test_run_networth_json_lists_the_config_warning_before_the_holdings_warning
 }
 
 func Test_run_networth_in_native_currency_still_warns_about_a_holding_in_a_currency_quarry_does_not_convert(t *testing.T) {
-	seedLeftOutHoldingsStore(t)
+	t.Parallel()
+	home := seedLeftOutHoldingsStore(t)
 
-	_, stderr := mustRunNetWorth(t, "--currency", "native")
+	_, stderr := mustRunNetWorth(t, home, "--currency", "native")
 
 	assert.Equal(t, leftOutNoPriceLine+"\n"+leftOutNoCurrencyLine+"\n"+leftOutOtherCurrencyLine+"\n", stderr)
 }
 
 func Test_run_networth_as_of_a_day_before_the_prices_warns_that_every_holding_is_unpriced(t *testing.T) {
-	seedLeftOutHoldingsStore(t)
+	t.Parallel()
+	home := seedLeftOutHoldingsStore(t)
 
-	_, stderr := mustRunNetWorth(t, "--as-of", "2026-03-05")
+	_, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-05")
 
 	assert.Equal(t, `quarry: warning: "Brokerage" holds 4 securities with no price on or before 2026-03-05, `+
 		`so its balance leaves them out; enter prices in Quicken, then run quarry sync`+"\n"+
@@ -714,24 +748,26 @@ func Test_run_networth_as_of_a_day_before_the_prices_warns_that_every_holding_is
 }
 
 func Test_run_networth_leaves_a_not_in_reports_accounts_unpriced_holding_out_of_its_warnings(t *testing.T) {
+	t.Parallel()
 	rows := leftOutHoldingsRows()
 	rows.Accounts = append(rows.Accounts, store.Account{
 		ID: "acct-hidden", SourceID: 7, Name: "Hidden Brokerage", Type: store.AccountTypeBrokerage, Currency: "CAD", Active: true, NotInReports: true,
 	})
 	rows.InvestmentTransactions = append(rows.InvestmentTransactions, holdingsBuy("inv-hidden", 7, "acct-hidden", "sec-bare", "CAD", 1_000_000))
-	seedLeftOutHoldingsRows(t, rows)
+	home := seedLeftOutHoldingsRows(t, rows)
 
-	_, stderr := mustRunNetWorth(t)
+	_, stderr := mustRunNetWorth(t, home)
 
 	assert.Equal(t, leftOutNoPriceLine+"\n"+leftOutNoCurrencyLine+"\n"+leftOutOtherCurrencyLine+"\n", stderr)
 }
 
 func Test_run_networth_warns_about_a_closed_accounts_unpriced_holding(t *testing.T) {
+	t.Parallel()
 	rows := leftOutHoldingsRows()
 	rows.InvestmentTransactions = append(rows.InvestmentTransactions, holdingsBuy("inv-old-bare", 7, "acct-old", "sec-bare", "CAD", 1_000_000))
-	seedLeftOutHoldingsRows(t, rows)
+	home := seedLeftOutHoldingsRows(t, rows)
 
-	_, stderr := mustRunNetWorth(t)
+	_, stderr := mustRunNetWorth(t, home)
 
 	assert.Equal(t, leftOutNoPriceLine+"\n"+
 		`quarry: warning: "Old RRSP" holds 1 security with no price on or before 2026-03-12, `+
@@ -740,11 +776,12 @@ func Test_run_networth_warns_about_a_closed_accounts_unpriced_holding(t *testing
 }
 
 func Test_run_networth_before_the_first_rate_prints_every_holding_warning_before_the_rate_line(t *testing.T) {
+	t.Parallel()
 	rows := leftOutHoldingsRows()
 	rows.InvestmentTransactions = append(rows.InvestmentTransactions, holdingsBuy("inv-vti-cad", 8, "acct-cad", "sec-vti", "CAD", 3_000_000))
-	seedLeftOutHoldingsRows(t, rows)
+	home := seedLeftOutHoldingsRows(t, rows)
 
-	_, stderr := mustRunNetWorth(t, "--as-of", "2026-03-09")
+	_, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-09")
 
 	assert.Equal(t, `quarry: warning: "Brokerage" holds 1 security with no price on or before 2026-03-09, `+
 		`so its balance leaves it out; enter a price in Quicken, then run quarry sync`+"\n"+
@@ -756,9 +793,10 @@ func Test_run_networth_before_the_first_rate_prints_every_holding_warning_before
 }
 
 func Test_run_networth_json_keeps_a_zero_balance_row_and_counts_a_closed_account_but_not_one_left_out_of_reports(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--json")
+	stdout, stderr := mustRunNetWorth(t, home, "--json")
 
 	assert.Empty(t, stderr)
 	var got map[string]any
@@ -781,9 +819,10 @@ func Test_run_networth_json_keeps_a_zero_balance_row_and_counts_a_closed_account
 }
 
 func Test_run_networth_json_lists_each_currency_total_and_no_converted_balance_in_native_mode(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--json", "--currency", "native")
+	stdout, _ := mustRunNetWorth(t, home, "--json", "--currency", "native")
 
 	var got struct {
 		Currency string `json:"currency"`
@@ -830,14 +869,16 @@ func noRateHoldingRows() store.Rows {
 	return rows
 }
 
-// seedNoRateHoldingStore stores noRateHoldingRows under a fresh HOME with rates.
-func seedNoRateHoldingStore(t *testing.T, rates ...store.Rate) {
+// seedNoRateHoldingStore stores noRateHoldingRows under a fresh home with rates.
+func seedNoRateHoldingStore(t *testing.T, rates ...store.Rate) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, noRateHoldingRows(), rates...)
+	return home
 }
 
 func Test_run_networth_before_the_first_rate_warns_that_a_usd_holding_in_a_cad_account_is_left_out(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -848,9 +889,10 @@ func Test_run_networth_before_the_first_rate_warns_that_a_usd_holding_in_a_cad_a
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedNoRateHoldingStore(t, usdRate(holdingsDay(10), 1_360_000))
+			t.Parallel()
+			home := seedNoRateHoldingStore(t, usdRate(holdingsDay(10), 1_360_000))
 
-			_, stderr := mustRunNetWorth(t, c.args...)
+			_, stderr := mustRunNetWorth(t, home, c.args...)
 
 			assert.Equal(t, fmt.Sprintf(noRateHoldingBeforeFirstRate, "2026-02-28", "2026-03-10"), stderr)
 		})
@@ -858,27 +900,30 @@ func Test_run_networth_before_the_first_rate_warns_that_a_usd_holding_in_a_cad_a
 }
 
 func Test_run_networth_history_counts_the_month_ends_a_usd_holding_in_a_cad_account_lacked_a_rate(t *testing.T) {
-	seedNoRateHoldingStore(t, usdRate(holdingsDay(10), 1_360_000))
+	t.Parallel()
+	home := seedNoRateHoldingStore(t, usdRate(holdingsDay(10), 1_360_000))
 
-	_, stderr := mustRunNetWorth(t, "--since", "2026-01", "--until", "2026-03")
+	_, stderr := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2026-03")
 
 	assert.Equal(t, `quarry: warning: "Brokerage" holds a USD security on 2 of the month ends listed, before 2026-03-10, `+
 		`the first exchange rate in the store, so its CAD balance leaves it out on those days`+"\n", stderr)
 }
 
 func Test_run_networth_in_a_store_with_no_rates_warns_of_the_holding_before_the_rate_line(t *testing.T) {
-	seedNoRateHoldingStore(t)
+	t.Parallel()
+	home := seedNoRateHoldingStore(t)
 
-	_, stderr := mustRunNetWorth(t)
+	_, stderr := mustRunNetWorth(t, home)
 
 	assert.Equal(t, noRateHoldingNoRates+fmt.Sprintf(netWorthNoRatesNote, "USD", "CAD", "CAD"), stderr)
 }
 
 // accounts reads today from the store's own clock, so its as-of date is matched, not pinned.
 func Test_run_accounts_warns_of_a_usd_holding_in_a_cad_account_before_the_first_rate_before_the_rate_line(t *testing.T) {
-	seedNoRateHoldingStore(t, usdRate(day(2099, time.January, 1), 1_360_000))
+	t.Parallel()
+	home := seedNoRateHoldingStore(t, usdRate(day(2099, time.January, 1), 1_360_000))
 
-	exitCode, _, stderr := runSpendCaptureAt(context.Background(), []string{"accounts"}, holdingsClock())
+	exitCode, _, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"accounts"}, holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	lines := strings.Split(strings.TrimSuffix(stderr.String(), "\n"), "\n")
@@ -890,9 +935,10 @@ func Test_run_accounts_warns_of_a_usd_holding_in_a_cad_account_before_the_first_
 }
 
 func Test_run_accounts_in_a_store_with_no_rates_warns_of_the_holding_before_the_rate_line(t *testing.T) {
-	seedNoRateHoldingStore(t)
+	t.Parallel()
+	home := seedNoRateHoldingStore(t)
 
-	exitCode, _, stderr := runSpendCaptureAt(context.Background(), []string{"accounts"}, holdingsClock())
+	exitCode, _, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"accounts"}, holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, noRateHoldingNoRates+"quarry: warning: the store has no exchange rates, so USD balances show no rate in the "+
@@ -903,9 +949,10 @@ const netWorthBeforeFirstRateLine = "USD balances on 2026-03-05, before 2026-03-
 	"are not converted to CAD and are left out of the CAD total; pass --currency native to list them"
 
 func Test_run_networth_warns_when_a_usd_balance_has_no_exchange_rate_and_totals_it_apart(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-03-05")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-05")
 
 	assert.Equal(t, "quarry: warning: "+netWorthBeforeFirstRateLine+"\n", stderr)
 	assert.Equal(t, "Net worth on 2026-03-05, amounts in CAD\n\n"+
@@ -930,20 +977,22 @@ const netWorthNoRatesNote = "quarry: warning: the store has no exchange rates, s
 
 // seedNetWorthCADOnlyStore builds a store of a CAD chequing and a CAD card with a balance on 2026-01-15 and
 // 2026-01-20, and no exchange rates.
-func seedNetWorthCADOnlyStore(t *testing.T) {
+func seedNetWorthCADOnlyStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	card := store.Account{ID: "acct-card", SourceID: 3, Name: "Card", Type: "credit_card", Currency: "CAD", Active: true}
 	replaceStore(t, home, spendRows([]store.Account{chequingAccount("acct-cad", 1), card},
 		spendSplit{id: "cad", account: "acct-cad", currency: "CAD", day: day(2026, time.January, 15), cents: 100_000},
 		spendSplit{id: "card", account: "acct-card", currency: "CAD", day: day(2026, time.January, 20), cents: -25_000},
 	))
+	return home
 }
 
 func Test_run_networth_history_before_the_first_rate_totals_the_converting_rows_and_counts_the_month_ends(t *testing.T) {
-	seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
+	t.Parallel()
+	home := seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
 
-	stdout, stderr := mustRunNetWorth(t, "--since", "2026-01", "--until", "2026-03")
+	stdout, stderr := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2026-03")
 
 	assert.Equal(t, netWorthRateNote("USD", "CAD", "on 1 month end before 2026-02-15,"), stderr)
 	assert.Equal(t, "Net worth at each month end 2026-01-31 to 2026-03-12, amounts in CAD\n\n"+
@@ -955,9 +1004,10 @@ func Test_run_networth_history_before_the_first_rate_totals_the_converting_rows_
 }
 
 func Test_run_networth_history_says_no_rate_in_the_total_of_a_month_end_whose_rows_all_need_a_rate(t *testing.T) {
-	seedNetWorthCADOnlyStore(t)
+	t.Parallel()
+	home := seedNetWorthCADOnlyStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--since", "2026-01", "--until", "2026-02", "--currency", "USD")
+	stdout, stderr := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2026-02", "--currency", "USD")
 
 	assert.Equal(t, fmt.Sprintf(netWorthNoRatesNote, "CAD", "USD", "USD"), stderr)
 	assert.Equal(t, "Net worth at each month end 2026-01-31 to 2026-02-28, amounts in USD\n\n"+
@@ -968,9 +1018,10 @@ func Test_run_networth_history_says_no_rate_in_the_total_of_a_month_end_whose_ro
 }
 
 func Test_run_networth_in_a_store_with_no_rates_warns_of_it_and_totals_the_usd_balances_apart(t *testing.T) {
-	seedNetWorthHistoryStoreWithRates(t)
+	t.Parallel()
+	home := seedNetWorthHistoryStoreWithRates(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-01-31")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-01-31")
 
 	assert.Equal(t, fmt.Sprintf(netWorthNoRatesNote, "USD", "CAD", "CAD"), stderr)
 	assert.Equal(t, "Net worth on 2026-01-31, amounts in CAD\n\n"+
@@ -984,9 +1035,10 @@ func Test_run_networth_in_a_store_with_no_rates_warns_of_it_and_totals_the_usd_b
 }
 
 func Test_run_networth_in_usd_warns_of_cad_balances_before_the_first_rate_and_totals_them_apart(t *testing.T) {
-	seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
+	t.Parallel()
+	home := seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-01-31", "--currency", "USD")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-01-31", "--currency", "USD")
 
 	assert.Equal(t, netWorthRateNote("CAD", "USD", "on 2026-01-31, before 2026-02-15,"), stderr)
 	assert.Equal(t, "Net worth on 2026-01-31, amounts in USD\n\n"+
@@ -1000,9 +1052,10 @@ func Test_run_networth_in_usd_warns_of_cad_balances_before_the_first_rate_and_to
 }
 
 func Test_run_networth_native_before_the_first_rate_has_no_warning_and_no_no_rate_cell(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, stderr := mustRunNetWorth(t, "--as-of", "2026-03-05", "--currency", "native")
+	stdout, stderr := mustRunNetWorth(t, home, "--as-of", "2026-03-05", "--currency", "native")
 
 	assert.Empty(t, stderr)
 	assert.NotContains(t, stdout, "no rate")
@@ -1010,9 +1063,10 @@ func Test_run_networth_native_before_the_first_rate_has_no_warning_and_no_no_rat
 }
 
 func Test_run_networth_json_history_before_the_first_rate_totals_only_that_month_end_apart(t *testing.T) {
-	seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
+	t.Parallel()
+	home := seedNetWorthHistoryStoreWithRates(t, usdRate(day(2026, time.February, 15), 1_360_000))
 
-	stdout, _ := mustRunNetWorth(t, "--since", "2026-01", "--until", "2026-03", "--json")
+	stdout, _ := mustRunNetWorth(t, home, "--since", "2026-01", "--until", "2026-03", "--json")
 
 	var got struct {
 		Dates []struct {
@@ -1033,9 +1087,10 @@ func Test_run_networth_json_history_before_the_first_rate_totals_only_that_month
 }
 
 func Test_run_networth_json_before_the_first_rate_nulls_the_converted_balance_and_carries_the_total_apart(t *testing.T) {
-	seedNetWorthStore(t)
+	t.Parallel()
+	home := seedNetWorthStore(t)
 
-	stdout, _ := mustRunNetWorth(t, "--as-of", "2026-03-05", "--json")
+	stdout, _ := mustRunNetWorth(t, home, "--as-of", "2026-03-05", "--json")
 
 	var got struct {
 		Dates []struct {
@@ -1056,9 +1111,10 @@ func Test_run_networth_json_before_the_first_rate_nulls_the_converted_balance_an
 // Needs run(): the help text is assembled with the flags, not by calling a command directly.
 // The expected blocks are hand copies at the help's wrap width, so a re-wrap fails here.
 func Test_run_networth_help_carries_its_copy_and_the_currency_flag(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"networth", "--help"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"networth", "--help"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -1099,7 +1155,8 @@ ends with today.
 }
 
 func Test_run_sql_sums_net_worth_by_type_and_currency_over_the_accounts_quickens_reports_count(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := func(d int) time.Time { return time.Date(2026, time.March, d, 0, 0, 0, 0, time.UTC) }
 	closed := chequingAccount("acct-closed", 2)
 	closed.Name, closed.Closed, closed.Active = "Old Chequing", true, false
@@ -1119,7 +1176,7 @@ func Test_run_sql_sums_net_worth_by_type_and_currency_over_the_accounts_quickens
 	const query = `SELECT date, type, currency, accounts, balance, balance_cad, balance_usd
 		FROM v_net_worth WHERE date = '2026-03-10' ORDER BY currency`
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "--csv", query})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "--csv", query})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())

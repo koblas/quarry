@@ -193,7 +193,9 @@ func searchStore() store.Rows {
 }
 
 func Test_run_search_json_lists_every_transaction_newest_first_flagged_with_its_splits(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, searchStore(), []string{"search", "--json"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, searchStore(), []string{"search", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -250,18 +252,18 @@ func Test_run_search_json_lists_every_transaction_newest_first_flagged_with_its_
 	}, decodeSearchJSON(t, stdout.String()))
 }
 
-// runSearchOver replaces the store under a fresh HOME with rows, then runs args, returning the exit
+// runSearchOver replaces the store under home with rows, then runs args, returning the exit
 // code, stdout and stderr.
-func runSearchOver(t *testing.T, rows store.Rows, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
+func runSearchOver(t *testing.T, home string, rows store.Rows, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
 	t.Helper()
-	replaceStore(t, newHome(t), rows)
-	return runSpendCapture(context.Background(), args)
+	replaceStore(t, home, rows)
+	return runSpendCaptureIn(context.Background(), home, args)
 }
 
 // searchedJSON runs quarry search --json with args against rows and returns the document, requiring exit 0.
-func searchedJSON(t *testing.T, rows store.Rows, args ...string) searchJSONDoc {
+func searchedJSON(t *testing.T, home string, rows store.Rows, args ...string) searchJSONDoc {
 	t.Helper()
-	exitCode, stdout, stderr := runSearchOver(t, rows, append([]string{"search", "--json"}, args...))
+	exitCode, stdout, stderr := runSearchOver(t, home, rows, append([]string{"search", "--json"}, args...))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return decodeSearchJSON(t, stdout.String())
@@ -276,7 +278,9 @@ func transactionIDs(doc searchJSONDoc) []string {
 }
 
 func Test_run_search_json_bounds_the_listing_by_since_and_until_and_echoes_their_days(t *testing.T) {
-	doc := searchedJSON(t, searchStore(), "--since", "2026-01", "--until", "2026-03")
+	t.Parallel()
+	home := newTestHome(t)
+	doc := searchedJSON(t, home, searchStore(), "--since", "2026-01", "--until", "2026-03")
 
 	assert.Equal(t, []string{"txn-in", "txn-out", "txn-high", "txn-low", "txn-marked", "txn-left-out", "txn-linked"}, transactionIDs(doc))
 	assert.Equal(t, 7, doc.Matched)
@@ -285,6 +289,7 @@ func Test_run_search_json_bounds_the_listing_by_since_and_until_and_echoes_their
 }
 
 func Test_run_search_json_bounds_the_listing_by_one_flag_alone(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		args      []string
@@ -306,7 +311,9 @@ func Test_run_search_json_bounds_the_listing_by_one_flag_alone(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, searchStore(), c.args...)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, searchStore(), c.args...)
 
 			assert.Equal(t, c.wantIDs, transactionIDs(doc))
 			assert.Equal(t, c.wantSince, doc.Since)
@@ -316,7 +323,9 @@ func Test_run_search_json_bounds_the_listing_by_one_flag_alone(t *testing.T) {
 }
 
 func Test_run_search_json_with_an_account_lists_only_its_transactions_and_echoes_it(t *testing.T) {
-	doc := searchedJSON(t, searchStore(), "--account", "savings")
+	t.Parallel()
+	home := newTestHome(t)
+	doc := searchedJSON(t, home, searchStore(), "--account", "savings")
 
 	assert.Equal(t, []string{"txn-in"}, transactionIDs(doc))
 	assert.Equal(t, 1, doc.Matched)
@@ -324,7 +333,9 @@ func Test_run_search_json_with_an_account_lists_only_its_transactions_and_echoes
 }
 
 func Test_run_search_json_flags_a_named_left_out_accounts_transactions_excluded(t *testing.T) {
-	doc := searchedJSON(t, searchStore(), "--account", "Tracked Loan")
+	t.Parallel()
+	home := newTestHome(t)
+	doc := searchedJSON(t, home, searchStore(), "--account", "Tracked Loan")
 
 	require.Len(t, doc.Transactions, 1)
 	assert.Equal(t, "txn-linked", doc.Transactions[0].TransactionID)
@@ -333,6 +344,8 @@ func Test_run_search_json_flags_a_named_left_out_accounts_transactions_excluded(
 }
 
 func Test_run_search_json_lists_closed_account_and_usd_transactions_in_their_own_currency(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	closed := chequingAccount("acct-closed", 1)
 	closed.Name, closed.Closed, closed.Active = "Closed Chequing", true, false
 	rows := searchRows([]store.Account{closed, usdChequingAccount("acct-usd", 2)}, nil,
@@ -346,7 +359,7 @@ func Test_run_search_json_lists_closed_account_and_usd_transactions_in_their_own
 		},
 	)
 
-	doc := searchedJSON(t, rows)
+	doc := searchedJSON(t, home, rows)
 
 	require.Len(t, doc.Transactions, 2)
 	assert.Equal(t, []string{"txn-usd", "USD", "-25.00"},
@@ -356,6 +369,7 @@ func Test_run_search_json_lists_closed_account_and_usd_transactions_in_their_own
 }
 
 func Test_run_search_json_echoes_its_filters_as_given_and_null_when_absent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		args         []string
@@ -377,7 +391,9 @@ func Test_run_search_json_echoes_its_filters_as_given_and_null_when_absent(t *te
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, narrowCategoryStore(), c.args...)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, narrowCategoryStore(), c.args...)
 
 			assert.Equal(t, c.wantMin, doc.Min)
 			assert.Equal(t, c.wantMax, doc.Max)
@@ -389,7 +405,9 @@ func Test_run_search_json_echoes_its_filters_as_given_and_null_when_absent(t *te
 }
 
 func Test_run_search_prints_the_transactions_table(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, searchStore(), []string{"search"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, searchStore(), []string{"search"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -426,6 +444,7 @@ func textSearchStore() store.Rows {
 }
 
 func Test_run_search_text_lists_payee_memo_and_split_memo_matches_ignoring_case_with_every_character_literal(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		text string
@@ -443,7 +462,9 @@ func Test_run_search_text_lists_payee_memo_and_split_memo_matches_ignoring_case_
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, textSearchStore(), c.text)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, textSearchStore(), c.text)
 
 			assert.Equal(t, c.want, transactionIDs(doc))
 		})
@@ -463,7 +484,9 @@ func gymSearchStore() store.Rows {
 }
 
 func Test_run_search_shows_a_split_memo_only_match_in_the_memo_cell(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, textSearchStore(), []string{"search", "tip"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, textSearchStore(), []string{"search", "tip"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	want := "Transactions matching \"tip\" in all accounts, all dates\n\n" +
@@ -475,25 +498,30 @@ func Test_run_search_shows_a_split_memo_only_match_in_the_memo_cell(t *testing.T
 }
 
 func Test_run_search_json_lists_the_split_memo_of_a_split_memo_only_match(t *testing.T) {
-	doc := searchedJSON(t, textSearchStore(), "tip")
+	t.Parallel()
+	home := newTestHome(t)
+	doc := searchedJSON(t, home, textSearchStore(), "tip")
 
 	require.Len(t, doc.Transactions, 1)
 	assert.Equal(t, []searchSplitJSON{{Memo: new("tip"), Amount: "-3.00"}}, doc.Transactions[0].Splits)
 }
 
 func Test_run_search_finds_text_that_starts_with_a_dash_after_the_double_dash(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	rows := searchRows([]store.Account{chequingAccount("acct-chq", 1)}, nil,
 		searchTxn{id: "dash", account: "acct-chq", payee: "-50% off", sourceID: 1, day: day(2026, time.March, 1), splits: []searchSplit{{sourceID: 1, cents: -100}}},
 		searchTxn{id: "plain", account: "acct-chq", payee: "50 off", sourceID: 2, day: day(2026, time.March, 2), splits: []searchSplit{{sourceID: 1, cents: -200}}},
 	)
 
-	doc := searchedJSON(t, rows, "--", "-50% off")
+	doc := searchedJSON(t, home, rows, "--", "-50% off")
 
 	assert.Equal(t, []string{"txn-dash"}, transactionIDs(doc))
 	assert.Equal(t, new("-50% off"), doc.Text)
 }
 
 func Test_run_search_narrows_the_text_matches_by_account_and_since(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -507,7 +535,9 @@ func Test_run_search_narrows_the_text_matches_by_account_and_since(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, gymSearchStore(), c.args...)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, gymSearchStore(), c.args...)
 
 			assert.Equal(t, c.want, transactionIDs(doc))
 			assert.Equal(t, len(c.want), doc.Matched)
@@ -544,6 +574,7 @@ func amountSearchStore() store.Rows {
 }
 
 func Test_run_search_min_and_max_compare_the_amount_without_its_sign(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -573,7 +604,9 @@ func Test_run_search_min_and_max_compare_the_amount_without_its_sign(t *testing.
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, amountSearchStore(), c.args...)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, amountSearchStore(), c.args...)
 
 			assert.Equal(t, c.want, transactionIDs(doc))
 			assert.Equal(t, len(c.want), doc.Matched)
@@ -582,7 +615,9 @@ func Test_run_search_min_and_max_compare_the_amount_without_its_sign(t *testing.
 }
 
 func Test_run_search_text_names_the_amount_range_in_the_caption(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, amountSearchStore(), []string{"search", "--min", "100", "--max", "1000"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, amountSearchStore(), []string{"search", "--min", "100", "--max", "1000"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Transactions in all accounts, all dates, amount 100.00 to 1,000.00\n")
@@ -622,6 +657,7 @@ func categorySearchStore() store.Rows {
 }
 
 func Test_run_search_category_lists_the_category_and_everything_under_it(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		category     string
@@ -651,7 +687,9 @@ func Test_run_search_category_lists_the_category_and_everything_under_it(t *test
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, categorySearchStore(), "--category", c.category)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, categorySearchStore(), "--category", c.category)
 
 			assert.Equal(t, c.wantIDs, transactionIDs(doc))
 			assert.Equal(t, len(c.wantIDs), doc.Matched)
@@ -681,6 +719,7 @@ func narrowCategoryStore() store.Rows {
 }
 
 func Test_run_search_category_narrows_with_account_text_and_amount(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -701,7 +740,9 @@ func Test_run_search_category_narrows_with_account_text_and_amount(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			doc := searchedJSON(t, narrowCategoryStore(), c.args...)
+			t.Parallel()
+			home := newTestHome(t)
+			doc := searchedJSON(t, home, narrowCategoryStore(), c.args...)
 
 			assert.Equal(t, c.want, transactionIDs(doc))
 			assert.Equal(t, len(c.want), doc.Matched)
@@ -710,13 +751,16 @@ func Test_run_search_category_narrows_with_account_text_and_amount(t *testing.T)
 }
 
 func Test_run_search_text_names_the_category_in_the_caption(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, narrowCategoryStore(), []string{"search", "--category", "food:GROCERIES", "--min", "50"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, narrowCategoryStore(), []string{"search", "--category", "food:GROCERIES", "--min", "50"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Transactions in all accounts, all dates, category \"food:GROCERIES\", amount at least 50.00\n")
 }
 
 func Test_run_search_category_as_text(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -737,7 +781,9 @@ func Test_run_search_category_as_text(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSearchOver(t, categorySearchStore(), append([]string{"search"}, c.args...))
+			t.Parallel()
+			home := newTestHome(t)
+			exitCode, stdout, stderr := runSearchOver(t, home, categorySearchStore(), append([]string{"search"}, c.args...))
 
 			require.Equal(t, c.wantExit, exitCode, stderr.String())
 			assert.Equal(t, c.wantStdout, stdout.String())
@@ -747,6 +793,7 @@ func Test_run_search_category_as_text(t *testing.T) {
 }
 
 func Test_run_search_prints_the_newest_500_of_501_matches_unless_limit_0(t *testing.T) {
+	t.Parallel()
 	const cutLine = "quarry: warning: showing the newest 500 of 501 matching transactions; pass --limit 0 to list every one\n"
 	cases := []struct {
 		name          string
@@ -762,7 +809,9 @@ func Test_run_search_prints_the_newest_500_of_501_matches_unless_limit_0(t *test
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSearchOver(t, searchRows([]store.Account{chequingAccount("acct-chq", 1)}, nil, manySearchTxns(501)...), c.args)
+			t.Parallel()
+			home := newTestHome(t)
+			exitCode, stdout, stderr := runSearchOver(t, home, searchRows([]store.Account{chequingAccount("acct-chq", 1)}, nil, manySearchTxns(501)...), c.args)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			doc := decodeSearchJSON(t, stdout.String())
@@ -782,7 +831,9 @@ func fiveSearchStore() store.Rows {
 }
 
 func Test_run_search_text_with_limit_prints_the_newest_rows_with_the_full_match_count_and_the_cut_line(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, fiveSearchStore(), []string{"search", "--limit", "2"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, fiveSearchStore(), []string{"search", "--limit", "2"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	want := "Transactions in all accounts, all dates\n\n" +
@@ -796,8 +847,10 @@ func Test_run_search_text_with_limit_prints_the_newest_rows_with_the_full_match_
 }
 
 func Test_run_search_json_with_limit_carries_the_cut_line_in_warnings_and_on_stderr(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	const cutLine = "showing the newest 2 of 5 matching transactions; pass --limit 0 to list every one"
-	exitCode, stdout, stderr := runSearchOver(t, fiveSearchStore(), []string{"search", "--json", "--limit", "2"})
+	exitCode, stdout, stderr := runSearchOver(t, home, fiveSearchStore(), []string{"search", "--json", "--limit", "2"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	doc := decodeSearchJSON(t, stdout.String())
@@ -809,6 +862,7 @@ func Test_run_search_json_with_limit_carries_the_cut_line_in_warnings_and_on_std
 }
 
 func Test_run_search_cuts_only_when_more_transactions_match_than_the_limit(t *testing.T) {
+	t.Parallel()
 	const cutLine = "quarry: warning: showing the newest 4 of 5 matching transactions; pass --limit 0 to list every one\n"
 	cases := []struct {
 		name          string
@@ -823,7 +877,9 @@ func Test_run_search_cuts_only_when_more_transactions_match_than_the_limit(t *te
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSearchOver(t, fiveSearchStore(), []string{"search", "--json", "--limit", c.limit})
+			t.Parallel()
+			home := newTestHome(t)
+			exitCode, stdout, stderr := runSearchOver(t, home, fiveSearchStore(), []string{"search", "--json", "--limit", c.limit})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			doc := decodeSearchJSON(t, stdout.String())
@@ -836,7 +892,9 @@ func Test_run_search_cuts_only_when_more_transactions_match_than_the_limit(t *te
 }
 
 func Test_run_search_text_with_limit_counts_every_text_match_and_cuts_the_oldest(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, gymSearchStore(), []string{"search", "gym", "--limit", "1", "--json"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, gymSearchStore(), []string{"search", "gym", "--limit", "1", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	doc := decodeSearchJSON(t, stdout.String())
@@ -847,7 +905,9 @@ func Test_run_search_text_with_limit_counts_every_text_match_and_cuts_the_oldest
 }
 
 func Test_run_search_with_text_that_matches_nothing_prints_an_empty_result_and_the_no_match_warning(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, searchStore(), []string{"search", "--json", "zzz"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, searchStore(), []string{"search", "--json", "zzz"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	doc := decodeSearchJSON(t, stdout.String())
@@ -857,6 +917,7 @@ func Test_run_search_with_text_that_matches_nothing_prints_an_empty_result_and_t
 }
 
 func Test_run_search_with_no_match_says_where_the_searched_transactions_run(t *testing.T) {
+	t.Parallel()
 	savings := store.Account{ID: "acct-sav", SourceID: 2, Name: "Savings", Type: "savings", Currency: "CAD", Active: true}
 	chequingOnly := searchRows([]store.Account{chequingAccount("acct-chq", 1), savings}, nil,
 		searchTxn{id: "only", account: "acct-chq", sourceID: 1, day: day(2026, time.May, 4), splits: []searchSplit{{sourceID: 1, cents: -100}}})
@@ -890,7 +951,9 @@ func Test_run_search_with_no_match_says_where_the_searched_transactions_run(t *t
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSearchOver(t, c.rows, append([]string{"search", "--json"}, c.args...))
+			t.Parallel()
+			home := newTestHome(t)
+			exitCode, stdout, stderr := runSearchOver(t, home, c.rows, append([]string{"search", "--json"}, c.args...))
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, []string{c.want}, decodeSearchJSON(t, stdout.String()).Warnings)
@@ -900,7 +963,9 @@ func Test_run_search_with_no_match_says_where_the_searched_transactions_run(t *t
 }
 
 func Test_run_search_text_with_no_match_prints_the_empty_listing_on_stdout_and_the_warning_on_stderr(t *testing.T) {
-	exitCode, stdout, stderr := runSearchOver(t, searchStore(), []string{"search", "zzz"})
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := runSearchOver(t, home, searchStore(), []string{"search", "zzz"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	want := "Transactions matching \"zzz\" in all accounts, all dates\n\n" +
@@ -912,6 +977,7 @@ func Test_run_search_text_with_no_match_prints_the_empty_listing_on_stdout_and_t
 }
 
 func Test_run_search_refuses_its_flags_and_text_in_the_ruled_order_before_opening_the_store(t *testing.T) {
+	t.Parallel()
 	const (
 		useDigits     = "use digits with up to 2 decimals and no sign, such as 25 or 19.99"
 		twoTexts      = "quarry: search takes one text; quote it as one argument\n"
@@ -958,9 +1024,10 @@ func Test_run_search_refuses_its_flags_and_text_in_the_ruled_order_before_openin
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Equal(t, c.want, stderr.String())
@@ -982,6 +1049,7 @@ func refusalSearchStore() store.Rows {
 }
 
 func Test_run_search_refuses_bad_input_with_the_ruled_line_and_exit_code(t *testing.T) {
+	t.Parallel()
 	const (
 		notAmount       = "; use digits with up to 2 decimals and no sign, such as 25 or 19.99\n"
 		unknownCategory = "; list them with quarry sql \"SELECT full_path FROM categories ORDER BY full_path\"\n"
@@ -1025,16 +1093,18 @@ func Test_run_search_refuses_bad_input_with_the_ruled_line_and_exit_code(t *test
 			args []string
 		}{{"as text", nil}, {"with --json", []string{"--json"}}} {
 			t.Run(c.name+" "+mode.name, func(t *testing.T) {
-				home := newHome(t)
+				t.Parallel()
+				home := newTestHome(t)
 				replaceStore(t, home, refusalSearchStore())
 
-				assertSearchFailed(t, append(append([]string{"search"}, c.args...), mode.args...), c.exit, c.want)
+				assertSearchFailed(t, home, append(append([]string{"search"}, c.args...), mode.args...), c.exit, c.want)
 			})
 		}
 	}
 }
 
 func Test_run_search_refuses_in_the_ruled_order(t *testing.T) {
+	t.Parallel()
 	const (
 		blank         = "quarry: search text is blank; leave it out to search by date, account, category or amount alone\n"
 		negativeLimit = "quarry: --limit must be 0 or more; 0 prints every transaction\n"
@@ -1063,9 +1133,10 @@ func Test_run_search_refuses_in_the_ruled_order(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			builtStore(t)
+			t.Parallel()
+			home := builtStore(t)
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"search", "--json"}, c.args...))
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"search", "--json"}, c.args...))
 
 			require.Equal(t, c.exit, exitCode, stderr.String())
 			assert.Equal(t, c.want, stderr.String())
@@ -1075,6 +1146,7 @@ func Test_run_search_refuses_in_the_ruled_order(t *testing.T) {
 }
 
 func Test_run_search_reads_the_store_before_it_looks_up_the_category(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -1085,18 +1157,20 @@ func Test_run_search_reads_the_store_before_it_looks_up_the_category(t *testing.
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			assertSearchFailed(t, append([]string{"search"}, c.args...), 1,
+			assertSearchFailed(t, home, append([]string{"search"}, c.args...), 1,
 				"quarry: no store at "+abbreviated(t, storePathUnder(home), home)+" yet; run quarry sync to build it\n")
 		})
 	}
 }
 
 func Test_run_search_text_with_a_nul_byte_matches_nothing_and_exits_0(t *testing.T) {
-	builtStore(t)
+	t.Parallel()
+	home := builtStore(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"search", "a\x00b"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"search", "a\x00b"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "0 matching transactions")
@@ -1104,24 +1178,26 @@ func Test_run_search_text_with_a_nul_byte_matches_nothing_and_exits_0(t *testing
 }
 
 func Test_run_search_an_account_that_is_not_valid_UTF_8_is_an_unknown_account(t *testing.T) {
-	builtStore(t)
+	t.Parallel()
+	home := builtStore(t)
 
-	assertSearchFailed(t, []string{"search", "--account", "\xff"}, 1,
+	assertSearchFailed(t, home, []string{"search", "--account", "\xff"}, 1,
 		"quarry: no account named \"\\xff\"; run quarry accounts --all to list them\n")
 }
 
-// builtStore points HOME at a fresh directory holding refusalSearchStore.
-func builtStore(t *testing.T) {
+// builtStore makes a fresh home holding refusalSearchStore, which it returns.
+func builtStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStore(t, home, refusalSearchStore())
+	return home
 }
 
-// assertSearchFailed runs args against the store under $HOME and requires wantExit, nothing on stdout and want on stderr.
-func assertSearchFailed(t *testing.T, args []string, wantExit int, want string) {
+// assertSearchFailed runs args against the store under home and requires wantExit, nothing on stdout and want on stderr.
+func assertSearchFailed(t *testing.T, home string, args []string, wantExit int, want string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), args)
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, args)
 
 	require.Equal(t, wantExit, exitCode, stderr.String())
 	assert.Equal(t, want, stderr.String())
@@ -1129,7 +1205,9 @@ func assertSearchFailed(t *testing.T, args []string, wantExit int, want string) 
 }
 
 func Test_run_search_without_since_or_until_searches_every_date(t *testing.T) {
-	doc := searchedJSON(t, chargeRows([]store.Account{chequingAccount("acct-chq", 1)},
+	t.Parallel()
+	home := newTestHome(t)
+	doc := searchedJSON(t, home, chargeRows([]store.Account{chequingAccount("acct-chq", 1)},
 		chargeTxn{id: "old", account: "acct-chq", currency: "CAD", day: day(2025, time.December, 31), splits: []chargeSplit{{cents: -1000}}},
 		chargeTxn{id: "future", account: "acct-chq", currency: "CAD", day: day(2027, time.January, 15), splits: []chargeSplit{{cents: -2000}}},
 	))

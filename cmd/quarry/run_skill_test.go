@@ -62,10 +62,12 @@ var skillReferenceLinks = []string{
 var skillLinkTarget = regexp.MustCompile(`\]\(([^)]+)\)`)
 
 func Test_ticks_turns_the_stand_in_into_a_backtick(t *testing.T) {
+	t.Parallel()
 	assert.Equal(t, "a`b", ticks("a¤b"))
 }
 
 func Test_skill_text_carries_the_ruled_frontmatter_and_rules(t *testing.T) {
+	t.Parallel()
 	raw := repoFile(t, skillPath)
 	skill := splitSkill(t, raw)
 
@@ -88,6 +90,7 @@ func Test_skill_text_carries_the_ruled_frontmatter_and_rules(t *testing.T) {
 	}
 	for _, r := range ruled {
 		t.Run(r.heading, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, ticks(r.body), skill.bodies[r.heading])
 		})
 	}
@@ -216,10 +219,10 @@ var findingTypeLine = regexp.MustCompile(`^ {2}([a-z][a-z-]*) {2,}\S`)
 const findingsHelpTypesHeading = "quarry looks for:"
 
 // findingTypesInHelp is the finding types that `quarry findings --help` lists under its types heading.
-func findingTypesInHelp(t *testing.T) []string {
+func findingTypesInHelp(t *testing.T, home string) []string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(t.Context(), []string{"findings", "--help"}, &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(t.Context(), home, []string{"findings", "--help"}, &stdout, &stderr), stderr.String())
 	_, listing, found := strings.Cut(stdout.String(), findingsHelpTypesHeading+"\n")
 	require.True(t, found, "quarry findings --help has no %q list", findingsHelpTypesHeading)
 	var types []string
@@ -250,6 +253,8 @@ func quickenTableNames(text string) []string {
 }
 
 func Test_reference_files_state_their_job(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	cases := []struct {
 		file    string
 		phrases []string
@@ -276,7 +281,7 @@ func Test_reference_files_state_their_job(t *testing.T) {
 			"launchctl bootout", "command -v quarry", "only when they ask you to",
 			"SKILL.md sections 2 and 3 set the rules for every number you quote.",
 		}},
-		{"findings.md", append(findingTypeBullets(findingTypesInHelp(t)), []string{
+		{"findings.md", append(findingTypeBullets(findingTypesInHelp(t, home)), []string{
 			"in Quicken, then `quarry sync`", "findings.ignore", "quarry findings --csv", "only when the user asks",
 			"prints one row per transaction, split, payee, category, account or investment transaction",
 			"compare register entries only, not buys, sells, dividends or other investment transactions",
@@ -301,6 +306,7 @@ func Test_reference_files_state_their_job(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.file, func(t *testing.T) {
+			t.Parallel()
 			text := collapseWhitespace(repoFile(t, referencesDir+"/"+c.file))
 
 			for _, phrase := range c.phrases {
@@ -311,12 +317,14 @@ func Test_reference_files_state_their_job(t *testing.T) {
 }
 
 func Test_references_name_scan_flags_crafted_quicken_text(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, text, want string }{
 		{"a Quicken table", "join ZTRANSACTION on it", "ZTRANSACTION"},
 	}
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, []string{c.want}, quickenTableNames(c.text))
 		})
 	}
@@ -339,6 +347,7 @@ func mcpToolSpans(sources []driftSource, tools []string) []string {
 }
 
 func Test_references_name_scan_flags_crafted_tool_names(t *testing.T) {
+	t.Parallel()
 	tools := []string{"sync_status", "query", "anomalies", "net_worth"}
 	cases := []struct {
 		name, text string
@@ -354,24 +363,29 @@ func Test_references_name_scan_flags_crafted_tool_names(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, c.want, mcpToolSpans([]driftSource{{name: "crafted", text: c.text}}, tools))
 		})
 	}
 }
 
 func Test_references_name_no_mcp_tool(t *testing.T) {
-	tools := mcpToolNames(t)
+	t.Parallel()
+	home := newTestHome(t)
+	tools := mcpToolNames(t, home)
 
 	require.Contains(t, tools, "sync_status")
 	assert.Empty(t, mcpToolSpans(referenceSources(t), tools))
 }
 
 func Test_references_name_no_quicken_table(t *testing.T) {
+	t.Parallel()
 	sources := skillDriftSources(t)
 	require.Greater(t, len(sources), 2)
 
 	for _, source := range sources {
 		t.Run(source.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Empty(t, quickenTableNames(source.text))
 		})
 	}
@@ -398,6 +412,7 @@ func markdownSection(text, heading string) string {
 }
 
 func Test_skill_has_claude_classify_accounts_before_the_first_acb(t *testing.T) {
+	t.Parallel()
 	skill := splitSkill(t, repoFile(t, skillPath))
 	section4 := skill.bodies[skillHeadings[3]]
 	classifying := markdownSection(repoFile(t, referencesDir+"/findings.md"), classifyingAccountsHeading)
@@ -480,6 +495,7 @@ func loadConfigText(t *testing.T, text string) config.Config {
 }
 
 func Test_findings_reference_words_the_classifying_and_adjustment_sections_as_ruled(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ heading, want string }{
 		{classifyingAccountsHeading, findingsClassifyingSection},
 		{adjustmentsHeading, findingsAdjustmentsSection},
@@ -488,18 +504,21 @@ func Test_findings_reference_words_the_classifying_and_adjustment_sections_as_ru
 
 	for _, c := range cases {
 		t.Run(c.heading, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, collapseWhitespace(ticks(c.want)), markdownSection(findings, c.heading))
 		})
 	}
 }
 
 func Test_findings_reference_toml_fences_are_found_only_when_they_open_as_toml(t *testing.T) {
+	t.Parallel()
 	text := "```toml\na = 1\nb = 2\n```\n\n```sql\nSELECT 1\n```\n\n```toml\nc = 3\n```\n"
 
 	assert.Equal(t, []string{"a = 1\nb = 2\n", "c = 3\n"}, markdownTOMLFences(text))
 }
 
 func Test_findings_reference_classification_example_is_a_config_that_lists_both_account_lists(t *testing.T) {
+	t.Parallel()
 	fences := markdownTOMLFences(rawMarkdownSection(repoFile(t, referencesDir+"/findings.md"), classifyingAccountsHeading))
 	require.Len(t, fences, 1)
 
@@ -511,6 +530,7 @@ func Test_findings_reference_classification_example_is_a_config_that_lists_both_
 }
 
 func Test_findings_reference_adjustment_example_is_a_config_with_one_item_of_each_kind(t *testing.T) {
+	t.Parallel()
 	fences := markdownTOMLFences(rawMarkdownSection(repoFile(t, referencesDir+"/findings.md"), adjustmentsHeading))
 	require.Len(t, fences, 1)
 
@@ -544,7 +564,7 @@ func generateSchemaReference(t *testing.T, home string) string {
 	b.WriteString("# quarry store schema\n\n")
 	b.WriteString("The tables and views `quarry sql` can query, and what their amounts mean.\n\n")
 	b.WriteString("## Conventions\n\n" + report.SQLConventions + "\n\n")
-	b.WriteString("## Findings\n\n" + findingsParagraph(t) + "\n")
+	b.WriteString("## Findings\n\n" + findingsParagraph(t, home) + "\n")
 	for _, section := range []struct{ heading, kind string }{{"Tables", store.RelationTable}, {"Views", store.RelationView}} {
 		b.WriteString("\n## " + section.heading + "\n")
 		for _, rel := range schema.Relations {
@@ -594,10 +614,10 @@ func viewComments(t *testing.T, home string) map[string]string {
 }
 
 // findingsParagraph is the paragraph of quarry sql's help that describes the findings tables.
-func findingsParagraph(t *testing.T) string {
+func findingsParagraph(t *testing.T, home string) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(t.Context(), []string{"sql", "--help"}, &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(t.Context(), home, []string{"sql", "--help"}, &stdout, &stderr), stderr.String())
 	for paragraph := range strings.SplitSeq(stdout.String(), "\n\n") {
 		if strings.HasPrefix(paragraph, findingsParagraphLead) {
 			return paragraph
@@ -608,7 +628,8 @@ func findingsParagraph(t *testing.T) string {
 }
 
 func Test_skill_schema_reference_matches_the_committed_file(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	got := generateSchemaReference(t, home)
 	if *updateSchemaReference {
@@ -623,7 +644,8 @@ func Test_skill_schema_reference_matches_the_committed_file(t *testing.T) {
 }
 
 func Test_skill_schema_reference_names_no_account_category_or_payee(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	names := userNames(t, home)
 
@@ -638,10 +660,11 @@ func Test_skill_schema_reference_names_no_account_category_or_payee(t *testing.T
 }
 
 func Test_skill_schema_reference_is_the_same_for_an_empty_store(t *testing.T) {
-	populated := newHome(t)
+	t.Parallel()
+	populated := newTestHome(t)
 	populatedAnalysisStore(t, populated)
 	fromPopulated := generateSchemaReference(t, populated)
-	empty := newHome(t)
+	empty := newTestHome(t)
 	replaceStore(t, empty, store.Rows{})
 
 	fromEmpty := generateSchemaReference(t, empty)
@@ -650,19 +673,23 @@ func Test_skill_schema_reference_is_the_same_for_an_empty_store(t *testing.T) {
 }
 
 func Test_skill_schema_reference_carries_the_sql_conventions_verbatim(t *testing.T) {
+	t.Parallel()
 	text := repoFile(t, schemaReferencePath)
 
 	assert.Contains(t, text, report.SQLConventions)
 }
 
 func Test_skill_schema_reference_carries_the_findings_paragraph_from_sql_help(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	text := repoFile(t, schemaReferencePath)
 
-	assert.Contains(t, text, findingsParagraph(t))
+	assert.Contains(t, text, findingsParagraph(t, home))
 }
 
 func Test_skill_schema_reference_carries_each_view_comment(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	comments := viewComments(t, home)
 	text := repoFile(t, schemaReferencePath)
@@ -674,6 +701,7 @@ func Test_skill_schema_reference_carries_each_view_comment(t *testing.T) {
 }
 
 func Test_skill_schema_reference_opens_with_its_regeneration_header(t *testing.T) {
+	t.Parallel()
 	first, _, _ := strings.Cut(repoFile(t, schemaReferencePath), "\n")
 
 	assert.Equal(t,
@@ -719,6 +747,7 @@ const (
 )
 
 func Test_monthly_summary_job_is_documented_where_a_reader_looks(t *testing.T) {
+	t.Parallel()
 	skill := repoFile(t, skillPath)
 	readme := repoFile(t, "README.md")
 	prd := repoFile(t, "docs/product/decisions.md")
@@ -740,6 +769,7 @@ func Test_monthly_summary_job_is_documented_where_a_reader_looks(t *testing.T) {
 }
 
 func Test_monthly_summary_reference_carries_the_launchd_recipe_to_the_end_of_the_file(t *testing.T) {
+	t.Parallel()
 	text := repoFile(t, monthlySummaryRef)
 	start := strings.Index(text, "\n## Run quarry summary every month\n")
 	require.GreaterOrEqual(t, start, 0, "the reference must carry the recipe heading")
@@ -750,6 +780,7 @@ func Test_monthly_summary_reference_carries_the_launchd_recipe_to_the_end_of_the
 }
 
 func Test_readme_monthly_summary_section_is_verbatim_between_claude_code_and_credits(t *testing.T) {
+	t.Parallel()
 	readme := repoFile(t, "README.md")
 	start := strings.Index(readme, "\n"+monthlySummaryHeading+"\n")
 	require.GreaterOrEqual(t, start, 0, "README.md must carry the monthly summary section")
@@ -904,21 +935,22 @@ func unmentionedNames(prose string, names []string) []string {
 
 // producedNames is the names the declared output carries: the keys of the command's --json document,
 // or the column names of the recipe's result.
-func producedNames(t *testing.T, d fieldDeclaration) map[string]bool {
+func producedNames(t *testing.T, home string, d fieldDeclaration) map[string]bool {
 	t.Helper()
 	if d.recipe != "" {
 		names := map[string]bool{}
-		for _, column := range runShippedRecipe(t, d.recipe).Columns {
+		for _, column := range runShippedRecipe(t, home, d.recipe).Columns {
 			names[column.Name] = true
 		}
 		return names
 	}
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, runWith(context.Background(), d.argv, spendEnv(&stdout, &stderr)), stderr.String())
+	require.Equal(t, 0, runWith(context.Background(), d.argv, spendEnvIn(home, &stdout, &stderr)), stderr.String())
 	return jsonKeys(t, stdout.Bytes())
 }
 
 func Test_declared_field_check_flags_a_name_the_output_lacks(t *testing.T) {
+	t.Parallel()
 	keys := jsonKeys(t, []byte(`{"rows":[{"spent":"1.00","tags":{"tag":null}}]}`))
 
 	assert.Equal(t, []string{"bogus"}, absentNames(keys, []string{"rows", "spent", "tag", "bogus"}))
@@ -926,11 +958,13 @@ func Test_declared_field_check_flags_a_name_the_output_lacks(t *testing.T) {
 }
 
 func Test_every_field_the_reference_prose_declares_is_in_the_output_and_the_prose(t *testing.T) {
-	recipeScenario(t)
+	t.Parallel()
+	home := recipeScenario(t)
 
 	for _, d := range declaredFields {
 		t.Run(d.label(), func(t *testing.T) {
-			produced := producedNames(t, d)
+			t.Parallel()
+			produced := producedNames(t, home, d)
 
 			require.NotEmpty(t, produced)
 			assert.Empty(t, absentNames(produced, d.names), "not in the output")
@@ -1079,11 +1113,13 @@ func payeeName(payee *string) string {
 }
 
 func Test_each_use_case_question_is_answered_by_the_command_the_skill_names(t *testing.T) {
-	recipeScenario(t)
+	t.Parallel()
+	home := recipeScenario(t)
 
 	for _, c := range skillUseCases() {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.argv)
+			t.Parallel()
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.argv)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			c.answer(t, stdout.Bytes())
@@ -1092,10 +1128,12 @@ func Test_each_use_case_question_is_answered_by_the_command_the_skill_names(t *t
 }
 
 func Test_use_case_argv_matches_the_command_the_skill_names(t *testing.T) {
+	t.Parallel()
 	skill := repoFile(t, skillPath)
 
 	for _, c := range skillUseCases() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			cell, err := skillRunCell(skill, c.question)
 
 			require.NoError(t, err)
@@ -1149,6 +1187,7 @@ func argvMismatches(cell string, argv []string) []string {
 }
 
 func Test_skill_run_cell_finds_the_row_of_section_4_for_a_question(t *testing.T) {
+	t.Parallel()
 	skill := "# t\n\n## 4. Pick the command\n\n| Question | Run |\n| --- | --- |\n" +
 		"| Spending | `quarry spend --by category\\|payee --since <date> --json` |\n" +
 		"| Other | `quarry other --json` |\n\n## 5. Next\n\n| Spending | `quarry elsewhere` |\n"
@@ -1160,6 +1199,7 @@ func Test_skill_run_cell_finds_the_row_of_section_4_for_a_question(t *testing.T)
 }
 
 func Test_argv_matches_the_cell_through_an_alternative_and_before_a_placeholder(t *testing.T) {
+	t.Parallel()
 	const cell = "`quarry spend --by category\\|payee --since <date> --json`"
 
 	problems := argvMismatches(cell, []string{"spend", "--by", "payee", "--since", "2026", "--json"})
@@ -1168,6 +1208,7 @@ func Test_argv_matches_the_cell_through_an_alternative_and_before_a_placeholder(
 }
 
 func Test_argv_mismatches_name_each_departure_from_the_cell(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		cell string
@@ -1183,12 +1224,14 @@ func Test_argv_mismatches_name_each_departure_from_the_cell(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, c.want, argvMismatches(c.cell, c.argv))
 		})
 	}
 }
 
 func Test_skill_run_cell_reports_a_question_it_cannot_find(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ name, skill, question string }{
 		{
 			"a_question_with_no_row_in_section_4",
@@ -1200,6 +1243,7 @@ func Test_skill_run_cell_reports_a_question_it_cannot_find(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, err := skillRunCell(c.skill, c.question)
 
 			require.ErrorIs(t, err, errNoSkillRow)

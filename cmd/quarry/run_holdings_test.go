@@ -45,12 +45,13 @@ func holdingsBuy(id string, sourceID int64, account, security, currency string, 
 	}
 }
 
-// seedHoldingsStore builds the store under a temp HOME with a CAD brokerage, a USD account and a closed
+// seedHoldingsStore builds the store under a fresh home with a CAD brokerage, a USD account and a closed
 // account, each holding one priced security.
-func seedHoldingsStore(t *testing.T) {
+func seedHoldingsStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, holdingsRows(), usdRate(holdingsDay(10), 1_360_000))
+	return home
 }
 
 // holdingsRows is the rows seedHoldingsStore stores: Acme (CAD), Vanguard (USD) and Maple (CAD, closed account).
@@ -80,9 +81,10 @@ func holdingsRows() store.Rows {
 }
 
 func Test_run_holdings_lists_todays_holdings_in_the_reporting_currency(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t)
+	stdout, stderr := mustRunHoldings(t, home)
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -95,9 +97,10 @@ func Test_run_holdings_lists_todays_holdings_in_the_reporting_currency(t *testin
 }
 
 func Test_run_holdings_native_lists_each_currencys_own_total(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--currency", "native")
+	stdout, stderr := mustRunHoldings(t, home, "--currency", "native")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts; cash not included\n\n"+
@@ -122,9 +125,9 @@ type holdingsAccountDoc struct {
 }
 
 // seedHoldingsAccounts stores holdingsRows with Chequing, an empty brokerage and two accounts named Visa added.
-func seedHoldingsAccounts(t *testing.T) {
+func seedHoldingsAccounts(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Accounts = append(rows.Accounts,
 		chequingAccount("acct-chq", 4),
@@ -132,12 +135,13 @@ func seedHoldingsAccounts(t *testing.T) {
 		store.Account{ID: "acct-977", SourceID: 6, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true},
 		store.Account{ID: "acct-812", SourceID: 7, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true})
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
+	return home
 }
 
-func runHoldingsAccounts(t *testing.T, args ...string) (int, string, string) {
+func runHoldingsAccounts(t *testing.T, home string, args ...string) (int, string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"holdings"}, args...), holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"holdings"}, args...), holdingsClock())
 
 	return exitCode, stdout.String(), stderr.String()
 }
@@ -148,12 +152,13 @@ func holdingsAccountLine(account, security, shares, price, pricedOn, currency, v
 }
 
 func Test_run_holdings_account_filter_lists_the_named_accounts_and_warns_for_chequing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Accounts = append(rows.Accounts, chequingAccount("acct-chq", 4))
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 
-	stdout, stderr := mustRunHoldings(t, "--account", "Brokerage", "--account", "Chequing")
+	stdout, stderr := mustRunHoldings(t, home, "--account", "Brokerage", "--account", "Chequing")
 
 	assert.Equal(t, "Holdings on 2026-03-12 in Brokerage, Chequing, amounts in CAD; cash not included\n\n"+
 		holdingsAccountLine("Account", "Security", "Shares", "Price", "Priced on", "Currency", "Value", "In CAD")+
@@ -164,6 +169,7 @@ func Test_run_holdings_account_filter_lists_the_named_accounts_and_warns_for_che
 }
 
 func Test_run_holdings_refuses_an_account_it_cannot_pick_with_nothing_on_stdout(t *testing.T) {
+	t.Parallel()
 	const (
 		unknown   = "quarry: no account named \"Chequeing\"; run quarry accounts --all to list them\n"
 		empty     = "quarry: no account named \"\"; run quarry accounts --all to list them\n"
@@ -184,9 +190,10 @@ func Test_run_holdings_refuses_an_account_it_cannot_pick_with_nothing_on_stdout(
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedHoldingsAccounts(t)
+			t.Parallel()
+			home := seedHoldingsAccounts(t)
 
-			exitCode, stdout, stderr := runHoldingsAccounts(t, c.args...)
+			exitCode, stdout, stderr := runHoldingsAccounts(t, home, c.args...)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Equal(t, c.want, stderr)
@@ -196,9 +203,10 @@ func Test_run_holdings_refuses_an_account_it_cannot_pick_with_nothing_on_stdout(
 }
 
 func Test_run_holdings_of_only_a_non_investment_account_prints_both_warnings_in_order(t *testing.T) {
-	seedHoldingsAccounts(t)
+	t.Parallel()
+	home := seedHoldingsAccounts(t)
 
-	exitCode, stdout, stderr := runHoldingsAccounts(t, "--account", "Chequing")
+	exitCode, stdout, stderr := runHoldingsAccounts(t, home, "--account", "Chequing")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in Chequing, amounts in CAD; cash not included\n\n"+
@@ -207,15 +215,17 @@ func Test_run_holdings_of_only_a_non_investment_account_prints_both_warnings_in_
 }
 
 func Test_run_holdings_of_an_investment_account_with_nothing_held_warns_only_that_nothing_is_held(t *testing.T) {
-	seedHoldingsAccounts(t)
+	t.Parallel()
+	home := seedHoldingsAccounts(t)
 
-	exitCode, _, stderr := runHoldingsAccounts(t, "--account", "Empty")
+	exitCode, _, stderr := runHoldingsAccounts(t, home, "--account", "Empty")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, namedNothingWarning, stderr)
 }
 
 func Test_run_holdings_json_lists_the_named_accounts_and_the_warnings_stderr_prints(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -226,9 +236,10 @@ func Test_run_holdings_json_lists_the_named_accounts_and_the_warnings_stderr_pri
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedHoldingsAccounts(t)
+			t.Parallel()
+			home := seedHoldingsAccounts(t)
 
-			exitCode, stdout, stderr := runHoldingsAccounts(t, append([]string{"--account", "Chequing", "--account", "Brokerage"}, c.args...)...)
+			exitCode, stdout, stderr := runHoldingsAccounts(t, home, append([]string{"--account", "Chequing", "--account", "Brokerage"}, c.args...)...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			var doc holdingsAccountDoc
@@ -241,9 +252,10 @@ func Test_run_holdings_json_lists_the_named_accounts_and_the_warnings_stderr_pri
 }
 
 func Test_run_holdings_names_an_account_given_by_name_and_by_id_once(t *testing.T) {
-	seedHoldingsAccounts(t)
+	t.Parallel()
+	home := seedHoldingsAccounts(t)
 
-	exitCode, stdout, stderr := runHoldingsAccounts(t, "--account", "Brokerage", "--account", "acct-cad", "--json")
+	exitCode, stdout, stderr := runHoldingsAccounts(t, home, "--account", "Brokerage", "--account", "acct-cad", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	var doc holdingsAccountDoc
@@ -252,9 +264,10 @@ func Test_run_holdings_names_an_account_given_by_name_and_by_id_once(t *testing.
 }
 
 func Test_run_holdings_without_an_account_lists_every_account_and_an_empty_account_filter(t *testing.T) {
-	seedHoldingsAccounts(t)
+	t.Parallel()
+	home := seedHoldingsAccounts(t)
 
-	exitCode, stdout, stderr := runHoldingsAccounts(t, "--json")
+	exitCode, stdout, stderr := runHoldingsAccounts(t, home, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Contains(t, stdout, `"account_filter": []`)
@@ -272,12 +285,12 @@ func holdingsAsOfLine(account, security, shares, price, pricedOn, currency, valu
 	return holdingsRowOf([8]int{9, 16, 6, 5, 10, 8, 8, 8}, account, security, shares, price, pricedOn, currency, value, in)
 }
 
-// seedSplitHoldingsStore builds the store under a temp HOME with one CAD holding whose shares change by
+// seedSplitHoldingsStore builds the store under a fresh home with one CAD holding whose shares change by
 // trade and by a 2:1 split: 100 bought 2025-06-02, doubled 2025-09-15, 50 more bought 2026-02-10. Its
 // prices are 10.00 on 2025-06-02, 12.00 on 2025-12-30 and 15.00 on 2026-01-05.
-func seedSplitHoldingsStore(t *testing.T) {
+func seedSplitHoldingsStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	day := func(year int, month time.Month, d int) time.Time {
 		return time.Date(year, month, d, 0, 0, 0, 0, time.UTC)
 	}
@@ -305,12 +318,14 @@ func seedSplitHoldingsStore(t *testing.T) {
 		{SecurityID: security, SourceID: 3, Date: day(2026, time.January, 5), Price: 15_000_000},
 	}
 	replaceStoreWithRates(t, home, rows, usdRate(day(2025, time.June, 2), 1_360_000))
+	return home
 }
 
 func Test_run_holdings_as_of_a_year_lists_the_shares_after_a_split_before_it(t *testing.T) {
-	seedSplitHoldingsStore(t)
+	t.Parallel()
+	home := seedSplitHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--as-of", "2025")
+	stdout, stderr := mustRunHoldings(t, home, "--as-of", "2025")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2025-12-31 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -321,6 +336,7 @@ func Test_run_holdings_as_of_a_year_lists_the_shares_after_a_split_before_it(t *
 }
 
 func Test_run_holdings_as_of_forms_pick_the_shares_of_their_day(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name     string
 		asOf     string
@@ -337,9 +353,10 @@ func Test_run_holdings_as_of_forms_pick_the_shares_of_their_day(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			seedSplitHoldingsStore(t)
+			t.Parallel()
+			home := seedSplitHoldingsStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"holdings", "--as-of", tt.asOf}, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"holdings", "--as-of", tt.asOf}, holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, "Holdings on "+tt.caption+" in all accounts, amounts in CAD; cash not included\n\n"+
@@ -352,11 +369,13 @@ func Test_run_holdings_as_of_forms_pick_the_shares_of_their_day(t *testing.T) {
 }
 
 func Test_run_holdings_as_of_the_current_year_or_month_or_today_is_today(t *testing.T) {
+	t.Parallel()
 	for _, asOf := range []string{"2026", "2026-03", "2026-03-12"} {
 		t.Run(asOf, func(t *testing.T) {
-			seedSplitHoldingsStore(t)
+			t.Parallel()
+			home := seedSplitHoldingsStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"holdings", "--as-of", asOf}, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"holdings", "--as-of", asOf}, holdingsClock())
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -370,9 +389,10 @@ func Test_run_holdings_as_of_the_current_year_or_month_or_today_is_today(t *test
 }
 
 func Test_run_holdings_refuses_a_bad_as_of_before_looking_for_a_store(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
+	home := t.TempDir()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"holdings", "--as-of", "2024-13"}, holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"holdings", "--as-of", "2024-13"}, holdingsClock())
 
 	assert.Equal(t, 2, exitCode)
 	assert.Equal(t, `quarry: --as-of "2024-13" is not a date; use YYYY, YYYY-MM or YYYY-MM-DD`+"\n", stderr.String())
@@ -380,6 +400,7 @@ func Test_run_holdings_refuses_a_bad_as_of_before_looking_for_a_store(t *testing
 }
 
 func Test_run_holdings_refuses_a_date_it_cannot_use(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name   string
 		asOf   string
@@ -404,9 +425,10 @@ func Test_run_holdings_refuses_a_date_it_cannot_use(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			seedHoldingsStore(t)
+			t.Parallel()
+			home := seedHoldingsStore(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"holdings", "--as-of", tt.asOf}, holdingsClock())
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"holdings", "--as-of", tt.asOf}, holdingsClock())
 
 			assert.Equal(t, 2, exitCode)
 			assert.Equal(t, tt.stderr, stderr.String())
@@ -431,10 +453,10 @@ func holdingsRowsFromDayFive() store.Rows {
 }
 
 // mustRunHoldings runs holdings with args at holdingsClock, which must exit 0, and returns its stdout and stderr.
-func mustRunHoldings(t *testing.T, args ...string) (string, string) {
+func mustRunHoldings(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"holdings"}, args...), holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"holdings"}, args...), holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
@@ -443,15 +465,16 @@ func mustRunHoldings(t *testing.T, args ...string) (string, string) {
 // runHoldingsOn stores rows and runs holdings with args at holdingsClock.
 func runHoldingsOn(t *testing.T, rows store.Rows, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"holdings"}, args...), holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"holdings"}, args...), holdingsClock())
 
 	return exitCode, stdout.String(), stderr.String()
 }
 
 func Test_run_holdings_before_the_first_investment_transaction_warns_where_they_start_and_prints_no_total(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runHoldingsOn(t, holdingsRowsFromDayFive(), "--as-of", "2026-03-01")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -462,6 +485,7 @@ func Test_run_holdings_before_the_first_investment_transaction_warns_where_they_
 }
 
 func Test_run_holdings_with_nothing_held_on_the_day_prints_an_empty_table_and_one_warning(t *testing.T) {
+	t.Parallel()
 	noTrades := holdingsRows()
 	noTrades.InvestmentTransactions = nil
 	cases := []struct {
@@ -491,6 +515,7 @@ func Test_run_holdings_with_nothing_held_on_the_day_prints_an_empty_table_and_on
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			exitCode, stdout, stderr := runHoldingsOn(t, c.rows, c.args...)
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -501,6 +526,7 @@ func Test_run_holdings_with_nothing_held_on_the_day_prints_an_empty_table_and_on
 }
 
 func Test_run_holdings_json_before_the_first_investment_transaction_has_empty_lists_and_the_warning_stderr_prints(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runHoldingsOn(t, holdingsRowsFromDayFive(), "--as-of", "2026-03-01", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -528,9 +554,9 @@ func holdingsNoPriceTableLine(account, security, shares, price, pricedOn, curren
 
 // seedHoldingsStoreWithUnpricedHolding is seedHoldingsStore plus 40 shares of Bare Fund in the brokerage,
 // whose only price is dated the day after the test clock's day.
-func seedHoldingsStoreWithUnpricedHolding(t *testing.T) {
+func seedHoldingsStoreWithUnpricedHolding(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Securities = append(rows.Securities,
 		store.Security{ID: "sec-bare", SourceID: 4, Name: "Bare Fund", Ticker: new("BARE"), Currency: new("CAD")})
@@ -539,12 +565,14 @@ func seedHoldingsStoreWithUnpricedHolding(t *testing.T) {
 	rows.Prices = append(rows.Prices,
 		store.Price{SecurityID: "sec-bare", SourceID: 4, Date: holdingsDay(13), Price: 7_000_000})
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
+	return home
 }
 
 func Test_run_holdings_lists_a_holding_with_no_price_without_value(t *testing.T) {
-	seedHoldingsStoreWithUnpricedHolding(t)
+	t.Parallel()
+	home := seedHoldingsStoreWithUnpricedHolding(t)
 
-	stdout, stderr := mustRunHoldings(t)
+	stdout, stderr := mustRunHoldings(t, home)
 
 	assert.Equal(t, "quarry: warning: "+holdingsNoPriceLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -579,9 +607,10 @@ type holdingsJSONDoc struct {
 }
 
 func Test_run_holdings_json_lists_the_unpriced_holding_with_nulls_and_a_warning(t *testing.T) {
-	seedHoldingsStoreWithUnpricedHolding(t)
+	t.Parallel()
+	home := seedHoldingsStoreWithUnpricedHolding(t)
 
-	stdout, _ := mustRunHoldings(t, "--json")
+	stdout, _ := mustRunHoldings(t, home, "--json")
 
 	var doc holdingsJSONDoc
 	require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
@@ -608,9 +637,10 @@ const (
 )
 
 func Test_run_holdings_before_the_first_rate_shows_no_rate_and_totals_usd_separately(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--as-of", "2026-03-09")
+	stdout, stderr := mustRunHoldings(t, home, "--as-of", "2026-03-09")
 
 	assert.Equal(t, "quarry: warning: "+holdingsBeforeFirstRateLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-09 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -624,9 +654,10 @@ func Test_run_holdings_before_the_first_rate_shows_no_rate_and_totals_usd_separa
 }
 
 func Test_run_holdings_json_before_the_first_rate_lists_the_converted_total_then_the_usd_one_and_the_stderr_warning(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--json", "--as-of", "2026-03-09")
+	stdout, stderr := mustRunHoldings(t, home, "--json", "--as-of", "2026-03-09")
 
 	var doc holdingsJSONDoc
 	require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
@@ -644,9 +675,10 @@ func Test_run_holdings_json_before_the_first_rate_lists_the_converted_total_then
 }
 
 func Test_run_holdings_in_usd_before_the_first_rate_shows_no_rate_for_the_cad_rows_and_totals_cad_separately(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--currency", "USD", "--as-of", "2026-03-09")
+	stdout, stderr := mustRunHoldings(t, home, "--currency", "USD", "--as-of", "2026-03-09")
 
 	assert.Equal(t, "quarry: warning: "+holdingsBeforeFirstRateUSDLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-09 in all accounts, amounts in USD; cash not included\n\n"+
@@ -660,9 +692,10 @@ func Test_run_holdings_in_usd_before_the_first_rate_shows_no_rate_for_the_cad_ro
 }
 
 func Test_run_holdings_native_before_the_first_rate_has_no_no_rate_cell_and_no_warning(t *testing.T) {
-	seedHoldingsStore(t)
+	t.Parallel()
+	home := seedHoldingsStore(t)
 
-	stdout, stderr := mustRunHoldings(t, "--currency", "native", "--as-of", "2026-03-09")
+	stdout, stderr := mustRunHoldings(t, home, "--currency", "native", "--as-of", "2026-03-09")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2026-03-09 in all accounts; cash not included\n\n"+
@@ -676,10 +709,11 @@ func Test_run_holdings_native_before_the_first_rate_has_no_no_rate_cell_and_no_w
 }
 
 func Test_run_holdings_in_a_store_with_no_rates_says_so_and_shows_no_rate_for_the_usd_row(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, holdingsRows())
 
-	stdout, stderr := mustRunHoldings(t)
+	stdout, stderr := mustRunHoldings(t, home)
 
 	assert.Equal(t, "quarry: warning: "+holdingsNoRatesWarningLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -693,10 +727,11 @@ func Test_run_holdings_in_a_store_with_no_rates_says_so_and_shows_no_rate_for_th
 }
 
 func Test_run_holdings_on_a_day_inside_a_rate_gap_converts_at_the_earlier_rate_and_is_silent(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, holdingsRows(), usdRate(holdingsDay(10), 1_360_000), usdRate(holdingsDay(12), 1_400_000))
 
-	stdout, stderr := mustRunHoldings(t, "--as-of", "2026-03-11")
+	stdout, stderr := mustRunHoldings(t, home, "--as-of", "2026-03-11")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2026-03-11 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -709,12 +744,13 @@ func Test_run_holdings_on_a_day_inside_a_rate_gap_converts_at_the_earlier_rate_a
 }
 
 func Test_run_holdings_of_cad_holdings_only_before_the_first_rate_in_cad_needs_no_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.InvestmentTransactions, rows.Prices = rows.InvestmentTransactions[:1], rows.Prices[:1]
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 
-	stdout, stderr := mustRunHoldings(t, "--as-of", "2026-03-09")
+	stdout, stderr := mustRunHoldings(t, home, "--as-of", "2026-03-09")
 
 	assert.Empty(t, stderr)
 	assert.NotContains(t, stdout, "no rate")
@@ -734,9 +770,9 @@ func holdingsNotConvertedLine(account, security, shares, price, pricedOn, curren
 
 // seedHoldingsStoreWithUnconvertible is seedHoldingsStore plus, in the brokerage, 5 shares of Mystery Fund
 // (no currency) at 10.00 and 20 shares of Euro Fund (EUR) at 12.50, both priced on day 9.
-func seedHoldingsStoreWithUnconvertible(t *testing.T) {
+func seedHoldingsStoreWithUnconvertible(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Securities = append(rows.Securities,
 		store.Security{ID: "sec-null", SourceID: 4, Name: "Mystery Fund", Ticker: new("MYST")},
@@ -748,12 +784,14 @@ func seedHoldingsStoreWithUnconvertible(t *testing.T) {
 		store.Price{SecurityID: "sec-null", SourceID: 4, Date: holdingsDay(9), Price: 10_000_000},
 		store.Price{SecurityID: "sec-eur", SourceID: 5, Date: holdingsDay(9), Price: 12_500_000})
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
+	return home
 }
 
 func Test_run_holdings_leaves_a_security_it_cannot_convert_out_of_the_total(t *testing.T) {
-	seedHoldingsStoreWithUnconvertible(t)
+	t.Parallel()
+	home := seedHoldingsStoreWithUnconvertible(t)
 
-	stdout, stderr := mustRunHoldings(t)
+	stdout, stderr := mustRunHoldings(t, home)
 
 	assert.Equal(t, "quarry: warning: "+holdingsNoCurrencyLine+"\nquarry: warning: "+holdingsOtherCurrencyLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+
@@ -768,9 +806,10 @@ func Test_run_holdings_leaves_a_security_it_cannot_convert_out_of_the_total(t *t
 }
 
 func Test_run_holdings_json_lists_an_unconvertible_security_with_a_null_converted_value(t *testing.T) {
-	seedHoldingsStoreWithUnconvertible(t)
+	t.Parallel()
+	home := seedHoldingsStoreWithUnconvertible(t)
 
-	stdout, _ := mustRunHoldings(t, "--json")
+	stdout, _ := mustRunHoldings(t, home, "--json")
 
 	var doc holdingsJSONDoc
 	require.NoError(t, json.Unmarshal([]byte(stdout), &doc))
@@ -790,9 +829,10 @@ func Test_run_holdings_json_lists_an_unconvertible_security_with_a_null_converte
 }
 
 func Test_run_holdings_native_totals_a_security_priced_in_another_currency_and_never_one_with_none(t *testing.T) {
-	seedHoldingsStoreWithUnconvertible(t)
+	t.Parallel()
+	home := seedHoldingsStoreWithUnconvertible(t)
 
-	stdout, stderr := mustRunHoldings(t, "--currency", "native")
+	stdout, stderr := mustRunHoldings(t, home, "--currency", "native")
 
 	assert.Equal(t, "quarry: warning: "+holdingsNoCurrencyLine+"\n", stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts; cash not included\n\n"+
@@ -809,13 +849,14 @@ func Test_run_holdings_native_totals_a_security_priced_in_another_currency_and_n
 }
 
 func Test_run_holdings_json_carries_account_and_security_names_as_stored(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Accounts[0].Name = "Broker\nage"
 	rows.Securities[0].Name = "Acme\tCorp\r\n"
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 
-	stdout, _ := mustRunHoldings(t, "--json", "--account", "acct-cad")
+	stdout, _ := mustRunHoldings(t, home, "--json", "--account", "acct-cad")
 
 	var doc struct {
 		Holdings []struct {
@@ -831,18 +872,20 @@ func Test_run_holdings_json_carries_account_and_security_names_as_stored(t *test
 
 // seedLowerCaseAccountHoldingsStore is seedHoldingsStore with its first account named in lower case, so
 // plain byte order would put IRA and Old RRSP before it.
-func seedLowerCaseAccountHoldingsStore(t *testing.T) {
+func seedLowerCaseAccountHoldingsStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Accounts[0].Name = "brokerage"
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
+	return home
 }
 
 func Test_run_holdings_sorts_accounts_ignoring_case_in_the_table(t *testing.T) {
-	seedLowerCaseAccountHoldingsStore(t)
+	t.Parallel()
+	home := seedLowerCaseAccountHoldingsStore(t)
 
-	stdout, _ := mustRunHoldings(t)
+	stdout, _ := mustRunHoldings(t, home)
 
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+
 		holdingsLine("Account", "Security", "Shares", "Price", "Priced on", "Currency", "Value", "In CAD")+
@@ -854,9 +897,10 @@ func Test_run_holdings_sorts_accounts_ignoring_case_in_the_table(t *testing.T) {
 }
 
 func Test_run_holdings_json_sorts_accounts_ignoring_case(t *testing.T) {
-	seedLowerCaseAccountHoldingsStore(t)
+	t.Parallel()
+	home := seedLowerCaseAccountHoldingsStore(t)
 
-	stdout, _ := mustRunHoldings(t, "--json")
+	stdout, _ := mustRunHoldings(t, home, "--json")
 
 	var doc struct {
 		Holdings []struct {
@@ -874,11 +918,12 @@ func Test_run_holdings_json_sorts_accounts_ignoring_case(t *testing.T) {
 // Needs run(): the help text is assembled with the flags, not by calling a command directly.
 // The expected blocks are hand copies at the help's wrap width, so a re-wrap fails here.
 func Test_run_accounts_and_sql_help_carry_the_holdings_copy(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 	var accountsOut, accountsErr, sqlOut, sqlErr bytes.Buffer
 
-	accountsCode := run(context.Background(), []string{"accounts", "--help"}, &accountsOut, &accountsErr)
-	sqlCode := run(context.Background(), []string{"sql", "--help"}, &sqlOut, &sqlErr)
+	accountsCode := runIn(context.Background(), home, []string{"accounts", "--help"}, &accountsOut, &accountsErr)
+	sqlCode := runIn(context.Background(), home, []string{"sql", "--help"}, &sqlOut, &sqlErr)
 
 	require.Equal(t, 0, accountsCode)
 	require.Equal(t, 0, sqlCode)
@@ -902,9 +947,10 @@ remove_shares, sell, split.`)
 
 // Needs run(): the help text is assembled with the flags, not by calling a command directly.
 func Test_run_holdings_help_ends_by_pointing_at_accounts_for_the_balance_with_cash(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, _ := runCapture(context.Background(), []string{"holdings", "--help"})
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"holdings", "--help"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Contains(t, stdout.String(), `The total is the value of the securities only, without the cash held in
@@ -913,7 +959,8 @@ included.`)
 }
 
 func Test_run_sql_values_each_holding_on_a_date_from_v_holdings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := func(d int) time.Time { return time.Date(2026, time.March, d, 0, 0, 0, 0, time.UTC) }
 	buy := func(id string, sourceID int64, account, security, currency string, shares int64) store.InvestmentTransaction {
 		return store.InvestmentTransaction{
@@ -945,7 +992,7 @@ func Test_run_sql_values_each_holding_on_a_date_from_v_holdings(t *testing.T) {
 	const query = `SELECT account_id, security_id, shares, price, price_date, value, value_cad, value_usd, usd_cad
 		FROM v_holdings WHERE date = '2026-03-12' ORDER BY account_id`
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "--csv", query})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "--csv", query})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -957,7 +1004,8 @@ func Test_run_sql_values_each_holding_on_a_date_from_v_holdings(t *testing.T) {
 }
 
 func Test_run_holdings_lists_a_holding_priced_at_zero_with_a_value_of_zero_and_no_warning(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := holdingsRows()
 	rows.Securities = append(rows.Securities,
 		store.Security{ID: "sec-zero", SourceID: 4, Name: "Zero Fund", Ticker: new("ZERO"), Currency: new("CAD")})
@@ -966,7 +1014,7 @@ func Test_run_holdings_lists_a_holding_priced_at_zero_with_a_value_of_zero_and_n
 	rows.Prices = append(rows.Prices, store.Price{SecurityID: "sec-zero", SourceID: 4, Date: holdingsDay(9), Price: 0})
 	replaceStoreWithRates(t, home, rows, usdRate(holdingsDay(10), 1_360_000))
 
-	stdout, stderr := mustRunHoldings(t)
+	stdout, stderr := mustRunHoldings(t, home)
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, "Holdings on 2026-03-12 in all accounts, amounts in CAD; cash not included\n\n"+

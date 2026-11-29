@@ -93,15 +93,16 @@ var nativeCommands = []struct {
 }
 
 // runNative runs args with --currency native and fails t unless it exits 0 and prints nothing on stderr.
-func runNative(t *testing.T, args ...string) string {
+func runNative(t *testing.T, home string, args ...string) string {
 	t.Helper()
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append(slices.Clone(args), "--currency", "native"))
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append(slices.Clone(args), "--currency", "native"))
 	require.Equal(t, 0, exitCode, stderr.String())
 	require.Empty(t, stderr.String())
 	return stdout.String()
 }
 
 func Test_run_currency_native_reproduces_the_pre_fx_output(t *testing.T) {
+	t.Parallel()
 	rates := []store.Rate{
 		{Date: day(2025, time.January, 2), USDCAD: money.Rate(1_300_000), Series: "FXUSDCAD"},
 		{Date: day(2026, time.March, 2), USDCAD: money.Rate(1_400_000), Series: "FXUSDCAD"},
@@ -113,7 +114,8 @@ func Test_run_currency_native_reproduces_the_pre_fx_output(t *testing.T) {
 			name = "a store without rates"
 		}
 		t.Run(name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			if withRates {
 				replaceStoreWithRates(t, home, nativeStoreRows(), rates...)
 			} else {
@@ -122,24 +124,28 @@ func Test_run_currency_native_reproduces_the_pre_fx_output(t *testing.T) {
 
 			for _, c := range nativeCommands {
 				t.Run(c.name+" text", func(t *testing.T) {
-					assert.Equal(t, c.want, runNative(t, c.args...))
+					t.Parallel()
+					assert.Equal(t, c.want, runNative(t, home, c.args...))
 				})
 			}
 
 			t.Run("spend json names the currency native", func(t *testing.T) {
+				t.Parallel()
 				var doc spendReport
-				require.NoError(t, json.Unmarshal([]byte(runNative(t, "spend", "--json")), &doc))
+				require.NoError(t, json.Unmarshal([]byte(runNative(t, home, "spend", "--json")), &doc))
 				assert.Equal(t, "native", doc.Currency)
 			})
 
 			t.Run("cashflow json names the currency native", func(t *testing.T) {
+				t.Parallel()
 				var doc cashFlowReport
-				require.NoError(t, json.Unmarshal([]byte(runNative(t, "cashflow", "--json")), &doc))
+				require.NoError(t, json.Unmarshal([]byte(runNative(t, home, "cashflow", "--json")), &doc))
 				assert.Equal(t, "native", doc.Currency)
 			})
 
 			t.Run("recurring json repeats each series' own currency and amounts as its native ones", func(t *testing.T) {
-				doc := decodeRecurringJSON(t, runNative(t, "recurring", "--since", "2000", "--json"))
+				t.Parallel()
+				doc := decodeRecurringJSON(t, runNative(t, home, "recurring", "--since", "2000", "--json"))
 
 				assert.Equal(t, "native", doc.Currency)
 				require.Len(t, doc.Series, 2)
@@ -151,7 +157,8 @@ func Test_run_currency_native_reproduces_the_pre_fx_output(t *testing.T) {
 			})
 
 			t.Run("anomalies json repeats each charge's own currency and amounts as its native ones", func(t *testing.T) {
-				doc := decodeAnomaliesJSON(t, runNative(t, "anomalies", "--json"))
+				t.Parallel()
+				doc := decodeAnomaliesJSON(t, runNative(t, home, "anomalies", "--json"))
 
 				assert.Equal(t, "native", doc.Currency)
 				require.Len(t, doc.Anomalies, 1)
@@ -162,11 +169,12 @@ func Test_run_currency_native_reproduces_the_pre_fx_output(t *testing.T) {
 			})
 
 			t.Run("accounts json names the currency native and converts no balance", func(t *testing.T) {
+				t.Parallel()
 				var doc struct {
 					Currency string           `json:"currency"`
 					Accounts []map[string]any `json:"accounts"`
 				}
-				require.NoError(t, json.Unmarshal([]byte(runNative(t, "accounts", "--json")), &doc))
+				require.NoError(t, json.Unmarshal([]byte(runNative(t, home, "accounts", "--json")), &doc))
 
 				assert.Equal(t, "native", doc.Currency)
 				require.Len(t, doc.Accounts, 3)

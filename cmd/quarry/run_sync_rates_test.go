@@ -63,8 +63,8 @@ func valetResponse(req *http.Request, status int, body string) *http.Response {
 }
 
 // valetServerFactory is the sync Server factory fetching rates through bank.
-func valetServerFactory(bank http.RoundTripper) cli.ServerFactory {
-	return newServerFactory(nil, duckstore.WithRates(fx.NewServer(fx.WithHTTPClient(&http.Client{Transport: bank}))))
+func valetServerFactory(home string, bank http.RoundTripper) cli.ServerFactory {
+	return newServerFactory(nil, homeAt(home), duckstore.WithRates(fx.NewServer(fx.WithHTTPClient(&http.Client{Transport: bank}))))
 }
 
 // serverRemovingThrough is base with its Server deleting snapshots through remove.
@@ -74,24 +74,25 @@ func serverRemovingThrough(base cli.ServerFactory, remove func(string) error) cl
 	}
 }
 
-// sqlCSV is quarry sql's CSV of query over the store under the test's HOME; the sql must succeed.
-func sqlCSV(tb testing.TB, query string) string {
+// sqlCSV is quarry sql's CSV of query over the store under home; the sql must succeed.
+func sqlCSV(tb testing.TB, home string, query string) string {
 	tb.Helper()
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "--csv", query})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "--csv", query})
 	require.Equal(tb, 0, exitCode, stderr.String())
 	return stdout.String()
 }
 
 func Test_run_sync_back_fills_rates_from_the_earliest_transaction(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), day(2005, time.March, 1), day(2026, time.March, 1))
 	valet := fakeValet{
 		"IEXE0101": {"2005-03-01": "1.2345", "2005-03-02": "1.2400", "2017-01-02": "1.3427"},
 		"FXUSDCAD": {"2017-01-03": "1.3435", "2017-01-04": "1.3315"},
 	}
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
-	env.NewServer = valetServerFactory(valet)
+	env := testEnvIn(home, &stdout, &stderr)
+	env.NewServer = valetServerFactory(home, valet)
 
 	exitCode := runWith(context.Background(), []string{"sync", "--quicken", bundle.Dir}, env)
 
@@ -104,17 +105,17 @@ func Test_run_sync_back_fills_rates_from_the_earliest_transaction(t *testing.T) 
 		"2017-01-02,1.342700,IEXE0101\n"+
 		"2017-01-03,1.343500,FXUSDCAD\n"+
 		"2017-01-04,1.331500,FXUSDCAD\n",
-		sqlCSV(t, "SELECT date, usd_cad, series FROM fx_rates ORDER BY date"))
+		sqlCSV(t, home, "SELECT date, usd_cad, series FROM fx_rates ORDER BY date"))
 }
 
 // syncWithValet syncs a one-account bundle, with a transaction on each date in days, against valet and returns exit code, stdout and stderr.
 func syncWithValet(t *testing.T, valet fakeValet, days []time.Time, extraArgs ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), days...)
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
-	env.NewServer = valetServerFactory(valet)
+	env := testEnvIn(home, &stdout, &stderr)
+	env.NewServer = valetServerFactory(home, valet)
 
 	exitCode := runWith(context.Background(), append([]string{"sync", "--quicken", bundle.Dir}, extraArgs...), env)
 
@@ -122,6 +123,7 @@ func syncWithValet(t *testing.T, valet fakeValet, days []time.Time, extraArgs ..
 }
 
 func Test_run_sync_json_reports_the_rates_it_fetched(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := syncWithValet(t, januaryBank(), []time.Time{januaryDay(3)}, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -135,6 +137,7 @@ func Test_run_sync_json_reports_the_rates_it_fetched(t *testing.T) {
 }
 
 func Test_run_sync_says_the_bank_has_no_rates_when_it_answers_empty_for_the_transaction_dates(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := syncWithValet(t, emptyValet(), []time.Time{januaryDay(3)})
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -143,6 +146,7 @@ func Test_run_sync_says_the_bank_has_no_rates_when_it_answers_empty_for_the_tran
 }
 
 func Test_run_sync_says_there_are_no_transactions_to_convert_when_the_file_has_none(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := syncWithValet(t, fakeValet{}, nil)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -180,17 +184,17 @@ func legacyDown(current fakeValet) http.RoundTripper {
 }
 
 // syncCapturing runs quarry sync with args, fetching rates through bank, and returns exit code, stdout and stderr.
-func syncCapturing(t *testing.T, bank http.RoundTripper, args ...string) (int, string, string) {
+func syncCapturing(t *testing.T, home string, bank http.RoundTripper, args ...string) (int, string, string) {
 	t.Helper()
-	return syncCapturingRemoving(t, bank, os.Remove, args...)
+	return syncCapturingRemoving(t, home, bank, os.Remove, args...)
 }
 
 // syncCapturingRemoving is syncCapturing with the Server deleting snapshots through remove.
-func syncCapturingRemoving(t *testing.T, bank http.RoundTripper, remove func(string) error, args ...string) (int, string, string) {
+func syncCapturingRemoving(t *testing.T, home string, bank http.RoundTripper, remove func(string) error, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
-	env.NewServer = serverRemovingThrough(valetServerFactory(bank), remove)
+	env := testEnvIn(home, &stdout, &stderr)
+	env.NewServer = serverRemovingThrough(valetServerFactory(home, bank), remove)
 
 	exitCode := runWith(context.Background(), append([]string{"sync"}, args...), env)
 
@@ -198,9 +202,9 @@ func syncCapturingRemoving(t *testing.T, bank http.RoundTripper, remove func(str
 }
 
 // lastFetchError is quarry sql's CSV of the newest import run's rates_fetch_error.
-func lastFetchError(t *testing.T) string {
+func lastFetchError(t *testing.T, home string) string {
 	t.Helper()
-	return sqlCSV(t, "SELECT rates_fetch_error FROM import_runs ORDER BY id DESC LIMIT 1")
+	return sqlCSV(t, home, "SELECT rates_fetch_error FROM import_runs ORDER BY id DESC LIMIT 1")
 }
 
 const (
@@ -285,20 +289,22 @@ func fetchFailureCases() []fetchFailureCase {
 }
 
 func Test_run_sync_warns_and_swaps_the_store_in_when_the_rate_fetch_fails(t *testing.T) {
+	t.Parallel()
 	for _, c := range fetchFailureCases() {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), c.days...)
 			for _, earlier := range c.earlier {
-				syncThrough(t, earlier, "--quicken", bundle.Dir)
+				syncThrough(t, home, earlier, "--quicken", bundle.Dir)
 			}
 
-			exitCode, stdout, stderr := syncCapturing(t, c.bank, "--quicken", bundle.Dir)
+			exitCode, stdout, stderr := syncCapturing(t, home, c.bank, "--quicken", bundle.Dir)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Equal(t, "quarry: warning: "+c.warning+"\n", stderr)
-			assert.Equal(t, c.storedDate, storedRateDates(t))
-			assert.Equal(t, "rates_fetch_error\n"+c.reason+"\n", lastFetchError(t))
+			assert.Equal(t, c.storedDate, storedRateDates(t, home))
+			assert.Equal(t, "rates_fetch_error\n"+c.reason+"\n", lastFetchError(t, home))
 			assert.Contains(t, strings.Split(stdout, "\n"), c.ratesLine)
 		})
 	}
@@ -329,15 +335,17 @@ func unreachableBank() http.RoundTripper {
 const warningPrefix = "quarry: warning: "
 
 func Test_run_sync_json_carries_the_fetch_reason_in_warnings_and_rates(t *testing.T) {
+	t.Parallel()
 	for _, c := range fetchFailureCases() {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), c.days...)
 			for _, earlier := range c.earlier {
-				syncThrough(t, earlier, "--quicken", bundle.Dir)
+				syncThrough(t, home, earlier, "--quicken", bundle.Dir)
 			}
 
-			exitCode, stdout, stderr := syncCapturing(t, c.bank, "--quicken", bundle.Dir, "--json")
+			exitCode, stdout, stderr := syncCapturing(t, home, c.bank, "--quicken", bundle.Dir, "--json")
 
 			require.Equal(t, 0, exitCode, stderr)
 			doc := decodeFetchSyncDoc(t, stdout)
@@ -352,14 +360,15 @@ func Test_run_sync_json_carries_the_fetch_reason_in_warnings_and_rates(t *testin
 // that cannot be reached, returning that second sync's exit code, stdout and stderr.
 func fetchAfterUnreadableRates(t *testing.T, ddl string, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", bundle.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundle.Dir)
 	editStore(t, home, ddl)
-	return syncCapturing(t, unreachableBank(), append([]string{"--quicken", bundle.Dir}, args...)...)
+	return syncCapturing(t, home, unreachableBank(), append([]string{"--quicken", bundle.Dir}, args...)...)
 }
 
 func Test_run_sync_prints_the_carry_warning_then_the_fetch_warning(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableRates(t, repeatedRatesTable)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -368,6 +377,7 @@ func Test_run_sync_prints_the_carry_warning_then_the_fetch_warning(t *testing.T)
 }
 
 func Test_run_sync_json_lists_the_carry_warning_then_the_fetch_warning(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableRates(t, repeatedRatesTable, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -377,6 +387,7 @@ func Test_run_sync_json_lists_the_carry_warning_then_the_fetch_warning(t *testin
 }
 
 func Test_run_sync_prints_only_the_fetch_warning_when_a_v4_store_is_synced_while_the_bank_is_unreachable(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableRates(t, noRatesTable)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -385,6 +396,7 @@ func Test_run_sync_prints_only_the_fetch_warning_when_a_v4_store_is_synced_while
 }
 
 func Test_run_sync_json_lists_only_the_fetch_warning_when_a_v4_store_is_synced_while_the_bank_is_unreachable(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableRates(t, noRatesTable, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -397,14 +409,15 @@ func Test_run_sync_json_lists_only_the_fetch_warning_when_a_v4_store_is_synced_w
 // then syncs again through a bank that cannot be reached.
 func fetchAfterUnreadableStore(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", bundle.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundle.Dir)
 	require.NoError(t, os.WriteFile(storePathUnder(home), []byte("this is not a database"), 0o600))
-	return syncCapturing(t, unreachableBank(), append([]string{"--quicken", bundle.Dir}, args...)...)
+	return syncCapturing(t, home, unreachableBank(), append([]string{"--quicken", bundle.Dir}, args...)...)
 }
 
 func Test_run_sync_prints_the_combined_carry_line_then_the_fetch_warning(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableStore(t)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -413,6 +426,7 @@ func Test_run_sync_prints_the_combined_carry_line_then_the_fetch_warning(t *test
 }
 
 func Test_run_sync_json_lists_the_combined_carry_line_then_the_fetch_warning(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := fetchAfterUnreadableStore(t, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -423,18 +437,19 @@ func Test_run_sync_json_lists_the_combined_carry_line_then_the_fetch_warning(t *
 // cannot be deleted, returning the refused snapshot's ID, then exit code, stdout and stderr.
 func fetchWithRefusedPrune(t *testing.T, args ...string) (string, int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
 	fixtures := oldSnapshots(keptSnapshots)
 	writeSnapshots(t, home, fixtures...)
 
-	exitCode, stdout, stderr := syncCapturingRemoving(t, unreachableBank(), refusingRemove(fixtures[0].id+".sqlite"),
+	exitCode, stdout, stderr := syncCapturingRemoving(t, home, unreachableBank(), refusingRemove(fixtures[0].id+".sqlite"),
 		append([]string{"--quicken", bundle.Dir}, args...)...)
 
 	return fixtures[0].id, exitCode, stdout, stderr
 }
 
 func Test_run_sync_prints_the_fetch_warning_before_the_prune_warning(t *testing.T) {
+	t.Parallel()
 	id, exitCode, _, stderr := fetchWithRefusedPrune(t)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -443,6 +458,7 @@ func Test_run_sync_prints_the_fetch_warning_before_the_prune_warning(t *testing.
 }
 
 func Test_run_sync_json_lists_the_fetch_warning_before_the_prune_warning(t *testing.T) {
+	t.Parallel()
 	id, exitCode, stdout, stderr := fetchWithRefusedPrune(t, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -467,14 +483,15 @@ func firstAnswers503ThenNotAList() http.RoundTripper {
 // transaction asks for a span before them and a span after them, both failing differently.
 func syncWhereTwoSpansFail(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	first := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", first.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", first.Dir)
 	second := writeChequingBundle(t, filepath.Join(home, "Earlier"), januaryDay(3).AddDate(0, 0, -4), januaryDay(3))
-	return syncCapturing(t, firstAnswers503ThenNotAList(), append([]string{"--quicken", second.Dir}, args...)...)
+	return syncCapturing(t, home, firstAnswers503ThenNotAList(), append([]string{"--quicken", second.Dir}, args...)...)
 }
 
 func Test_run_sync_prints_one_fetch_warning_with_the_first_reason_when_two_spans_fail_differently(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := syncWhereTwoSpansFail(t)
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -483,6 +500,7 @@ func Test_run_sync_prints_one_fetch_warning_with_the_first_reason_when_two_spans
 }
 
 func Test_run_sync_json_lists_one_fetch_warning_with_the_first_reason_when_two_spans_fail_differently(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := syncWhereTwoSpansFail(t, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -492,26 +510,29 @@ func Test_run_sync_json_lists_one_fetch_warning_with_the_first_reason_when_two_s
 }
 
 // syncFromAfterFailedFetch syncs a bundle, then rebuilds the store from its snapshot through a bank that times out.
-func syncFromAfterFailedFetch(t *testing.T, args ...string) (int, string, string) {
+func syncFromAfterFailedFetch(t *testing.T, home string, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", bundle.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundle.Dir)
 	id := soleSnapshotIDUnder(t, home)
-	return syncCapturing(t, failing(context.DeadlineExceeded), append([]string{"--from", id}, args...)...)
+	return syncCapturing(t, home, failing(context.DeadlineExceeded), append([]string{"--from", id}, args...)...)
 }
 
 func Test_run_sync_from_warns_when_the_rate_fetch_fails(t *testing.T) {
-	exitCode, stdout, stderr := syncFromAfterFailedFetch(t)
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := syncFromAfterFailedFetch(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, warningPrefix+noRatesPrefix+noAnswerInTime+nothingNewTail+"\n", stderr)
 	assert.Contains(t, strings.Split(stdout, "\n"), notRefreshedLine)
-	assert.Equal(t, "rates_fetch_error\n"+noAnswerInTime+"\n", lastFetchError(t))
+	assert.Equal(t, "rates_fetch_error\n"+noAnswerInTime+"\n", lastFetchError(t, home))
 }
 
 func Test_run_sync_from_json_lists_the_fetch_warning_and_reason(t *testing.T) {
-	exitCode, stdout, stderr := syncFromAfterFailedFetch(t, "--json")
+	t.Parallel()
+	home := newTestHome(t)
+	exitCode, stdout, stderr := syncFromAfterFailedFetch(t, home, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	doc := decodeFetchSyncDoc(t, stdout)
@@ -521,22 +542,23 @@ func Test_run_sync_from_json_lists_the_fetch_warning_and_reason(t *testing.T) {
 
 // syncTwiceAroundALegacyOutage syncs a bundle dated before the current series while the legacy series is down,
 // then syncs it again with the bank whole, returning the second sync's stdout.
-func syncTwiceAroundALegacyOutage(t *testing.T) string {
+func syncTwiceAroundALegacyOutage(t *testing.T, home string) string {
 	t.Helper()
-	home := newHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), time.Date(2016, time.December, 30, 0, 0, 0, 0, time.UTC))
 	current := januaryBank()
-	syncThrough(t, legacyDown(current), "--quicken", bundle.Dir)
+	syncThrough(t, home, legacyDown(current), "--quicken", bundle.Dir)
 	whole := fakeValet{"FXUSDCAD": current["FXUSDCAD"], "IEXE0101": {"2016-12-30": "1.3400", "2017-01-02": "1.3410"}}
 
-	return syncThrough(t, whole, "--quicken", bundle.Dir)
+	return syncThrough(t, home, whole, "--quicken", bundle.Dir)
 }
 
 func Test_run_sync_again_fetches_the_rates_a_legacy_outage_left_out(t *testing.T) {
-	stdout := syncTwiceAroundALegacyOutage(t)
+	t.Parallel()
+	home := newTestHome(t)
+	stdout := syncTwiceAroundALegacyOutage(t, home)
 
 	assert.Contains(t, strings.Split(stdout, "\n"), "Rates     USD/CAD 2016-12-30 to 2017-01-04 (2 new)")
-	assert.Equal(t, "date\n2016-12-30\n2017-01-02\n2017-01-03\n2017-01-04\n", storedRateDates(t))
+	assert.Equal(t, "date\n2016-12-30\n2017-01-02\n2017-01-03\n2017-01-04\n", storedRateDates(t, home))
 }
 
 // ratesDoc is the rates member of sync's --json store object.
@@ -566,12 +588,12 @@ func emptyValet() fakeValet { return fakeValet{"FXUSDCAD": {}, "IEXE0101": {}} }
 // again against a bank that publishes nothing more, with extraArgs; it returns the second sync's stdout and requests.
 func syncTailAnsweredEmpty(t *testing.T, extraArgs ...string) (string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", bundle.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundle.Dir)
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
 
 	return stdout, source.requested()
 }
@@ -580,7 +602,7 @@ func syncTailAnsweredEmpty(t *testing.T, extraArgs ...string) (string, []string)
 // 2099-12-31, with extraArgs; it returns stdout and the requests the bank saw.
 func syncWithCoveringRate(t *testing.T, extraArgs ...string) (string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rates := []store.Rate{{Date: day(2017, time.January, 2), USDCAD: money.Rate(1_340_000), Series: "IEXE0101"}}
 	for d := day(2017, time.January, 3); !d.After(day(2099, time.December, 31)); d = d.AddDate(0, 0, 1) {
 		rates = append(rates, store.Rate{Date: d, USDCAD: money.Rate(1_250_000), Series: "FXUSDCAD"})
@@ -589,7 +611,7 @@ func syncWithCoveringRate(t *testing.T, extraArgs ...string) (string, []string) 
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
 
 	return stdout, source.requested()
 }
@@ -598,13 +620,13 @@ func syncWithCoveringRate(t *testing.T, extraArgs ...string) (string, []string) 
 // whose earliest transaction is 2017-01-10 against an empty bank, with extraArgs. It returns the second sync's stdout and requests.
 func syncLaterBundleOverEarlierRates(t *testing.T, extraArgs ...string) (string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	early := writeChequingBundle(t, filepath.Join(home, "Early"), januaryDay(3))
 	later := writeChequingBundle(t, filepath.Join(home, "Later"), januaryDay(10))
-	syncThrough(t, januaryBank(), "--quicken", early.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", early.Dir)
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, append([]string{"--quicken", later.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, source, append([]string{"--quicken", later.Dir}, extraArgs...)...)
 
 	return stdout, source.requested()
 }
@@ -613,7 +635,7 @@ func syncLaterBundleOverEarlierRates(t *testing.T, extraArgs ...string) (string,
 // with extraArgs; it returns stdout and the requests the bank saw.
 func syncFutureDatedBundle(t *testing.T, extraArgs ...string) (string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows([]store.Account{chequingAccount("acct-cad", 1)}),
 		store.Rate{Date: januaryDay(3), USDCAD: money.Rate(1_343_500), Series: "FXUSDCAD"},
 		store.Rate{Date: januaryDay(4), USDCAD: money.Rate(1_331_500), Series: "FXUSDCAD"},
@@ -621,7 +643,7 @@ func syncFutureDatedBundle(t *testing.T, extraArgs ...string) (string, []string)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), day(2099, time.January, 1))
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
 
 	return stdout, source.requested()
 }
@@ -630,7 +652,7 @@ func syncFutureDatedBundle(t *testing.T, extraArgs ...string) (string, []string)
 // with extraArgs; it returns stdout and the requests the bank saw.
 func syncNoTransactionsWithRates(t *testing.T, extraArgs ...string) (string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows([]store.Account{chequingAccount("acct-cad", 1)}),
 		store.Rate{Date: januaryDay(3), USDCAD: money.Rate(1_343_500), Series: "FXUSDCAD"},
 		store.Rate{Date: januaryDay(4), USDCAD: money.Rate(1_331_500), Series: "FXUSDCAD"},
@@ -638,7 +660,7 @@ func syncNoTransactionsWithRates(t *testing.T, extraArgs ...string) (string, []s
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"))
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, source, append([]string{"--quicken", bundle.Dir}, extraArgs...)...)
 
 	return stdout, source.requested()
 }
@@ -647,20 +669,21 @@ func syncNoTransactionsWithRates(t *testing.T, extraArgs ...string) (string, []s
 // then that bundle again with extraArgs. It returns the middle sync's requests, then the last sync's stdout and requests.
 func syncAfterAnOlderDateWasAnsweredEmpty(t *testing.T, extraArgs ...string) ([]string, string, []string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	later := writeChequingBundle(t, filepath.Join(home, "Later"), januaryDay(10))
 	earlier := writeChequingBundle(t, filepath.Join(home, "Earlier"), januaryDay(3), januaryDay(10))
-	syncThrough(t, fakeValet{"FXUSDCAD": {"2017-01-10": "1.3300", "2017-01-11": "1.3350"}}, "--quicken", later.Dir)
+	syncThrough(t, home, fakeValet{"FXUSDCAD": {"2017-01-10": "1.3300", "2017-01-11": "1.3350"}}, "--quicken", later.Dir)
 	reachBack := &recordingValet{next: emptyValet()}
-	syncThrough(t, reachBack, "--quicken", earlier.Dir)
+	syncThrough(t, home, reachBack, "--quicken", earlier.Dir)
 	again := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, again, append([]string{"--quicken", earlier.Dir}, extraArgs...)...)
+	stdout := syncThrough(t, home, again, append([]string{"--quicken", earlier.Dir}, extraArgs...)...)
 
 	return reachBack.requested(), stdout, again.requested()
 }
 
 func Test_run_sync_prints_up_to_date_when_the_tail_was_asked_and_answered_empty(t *testing.T) {
+	t.Parallel()
 	stdout, requests := syncTailAnsweredEmpty(t)
 
 	assert.Equal(t, []string{"FXUSDCAD 2017-01-05"}, requests)
@@ -668,12 +691,14 @@ func Test_run_sync_prints_up_to_date_when_the_tail_was_asked_and_answered_empty(
 }
 
 func Test_run_sync_json_reports_nothing_added_when_the_tail_was_asked_and_answered_empty(t *testing.T) {
+	t.Parallel()
 	stdout, _ := syncTailAnsweredEmpty(t, "--json")
 
 	assert.Equal(t, ratesDoc{First: new("2017-01-03"), Last: new("2017-01-04")}, decodeSyncRates(t, stdout))
 }
 
 func Test_run_sync_asks_for_nothing_and_prints_up_to_date_when_a_carried_rate_covers_the_need(t *testing.T) {
+	t.Parallel()
 	stdout, requests := syncWithCoveringRate(t)
 
 	assert.Empty(t, requests)
@@ -681,12 +706,14 @@ func Test_run_sync_asks_for_nothing_and_prints_up_to_date_when_a_carried_rate_co
 }
 
 func Test_run_sync_json_reports_nothing_added_when_a_carried_rate_covers_the_need(t *testing.T) {
+	t.Parallel()
 	stdout, _ := syncWithCoveringRate(t, "--json")
 
 	assert.Equal(t, ratesDoc{First: new("2017-01-02"), Last: new("2099-12-31")}, decodeSyncRates(t, stdout))
 }
 
 func Test_run_sync_keeps_the_carried_rates_and_prints_up_to_date_when_the_file_has_no_transactions(t *testing.T) {
+	t.Parallel()
 	stdout, requests := syncNoTransactionsWithRates(t)
 
 	assert.Empty(t, requests)
@@ -694,12 +721,14 @@ func Test_run_sync_keeps_the_carried_rates_and_prints_up_to_date_when_the_file_h
 }
 
 func Test_run_sync_json_keeps_the_carried_rates_when_the_file_has_no_transactions(t *testing.T) {
+	t.Parallel()
 	stdout, _ := syncNoTransactionsWithRates(t, "--json")
 
 	assert.Equal(t, ratesDoc{First: new("2017-01-03"), Last: new("2017-01-04")}, decodeSyncRates(t, stdout))
 }
 
 func Test_run_sync_sends_no_head_request_after_an_older_date_was_answered_empty(t *testing.T) {
+	t.Parallel()
 	reachedBack, stdout, requests := syncAfterAnOlderDateWasAnsweredEmpty(t)
 
 	require.Contains(t, reachedBack, "FXUSDCAD 2017-01-03")
@@ -708,12 +737,14 @@ func Test_run_sync_sends_no_head_request_after_an_older_date_was_answered_empty(
 }
 
 func Test_run_sync_json_reports_nothing_added_after_an_older_date_was_answered_empty(t *testing.T) {
+	t.Parallel()
 	_, stdout, _ := syncAfterAnOlderDateWasAnsweredEmpty(t, "--json")
 
 	assert.Equal(t, ratesDoc{First: new("2017-01-10"), Last: new("2017-01-11")}, decodeSyncRates(t, stdout))
 }
 
 func Test_run_sync_continues_from_the_day_after_the_last_stored_rate_when_the_earliest_transaction_is_later(t *testing.T) {
+	t.Parallel()
 	stdout, requests := syncLaterBundleOverEarlierRates(t)
 
 	assert.Equal(t, []string{"FXUSDCAD 2017-01-05"}, requests)
@@ -721,6 +752,7 @@ func Test_run_sync_continues_from_the_day_after_the_last_stored_rate_when_the_ea
 }
 
 func Test_run_sync_asks_for_nothing_when_every_transaction_is_dated_after_today(t *testing.T) {
+	t.Parallel()
 	stdout, requests := syncFutureDatedBundle(t)
 
 	assert.Empty(t, requests)
@@ -728,6 +760,7 @@ func Test_run_sync_asks_for_nothing_when_every_transaction_is_dated_after_today(
 }
 
 func Test_run_sync_json_reports_nothing_added_when_every_transaction_is_dated_after_today(t *testing.T) {
+	t.Parallel()
 	stdout, _ := syncFutureDatedBundle(t, "--json")
 
 	assert.Equal(t, ratesDoc{First: new("2017-01-03"), Last: new("2017-01-04")}, decodeSyncRates(t, stdout))
@@ -774,11 +807,11 @@ func writeChequingBundle(t *testing.T, dir string, days ...time.Time) v9fixture.
 }
 
 // syncThrough runs quarry sync with args, fetching rates through valet, and returns its stdout.
-func syncThrough(t *testing.T, valet http.RoundTripper, args ...string) string {
+func syncThrough(t *testing.T, home string, valet http.RoundTripper, args ...string) string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
-	env.NewServer = valetServerFactory(valet)
+	env := testEnvIn(home, &stdout, &stderr)
+	env.NewServer = valetServerFactory(home, valet)
 
 	exitCode := runWith(context.Background(), append([]string{"sync"}, args...), env)
 
@@ -787,39 +820,41 @@ func syncThrough(t *testing.T, valet http.RoundTripper, args ...string) string {
 }
 
 // storedRateDates is quarry sql's CSV of the dates held in fx_rates.
-func storedRateDates(t *testing.T) string {
+func storedRateDates(t *testing.T, home string) string {
 	t.Helper()
-	return sqlCSV(t, "SELECT date FROM fx_rates ORDER BY date")
+	return sqlCSV(t, home, "SELECT date FROM fx_rates ORDER BY date")
 }
 
 func Test_run_sync_from_an_older_snapshot_keeps_every_carried_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundleA := writeChequingBundle(t, filepath.Join(home, "A"), januaryDay(3))
 	bundleB := writeChequingBundle(t, filepath.Join(home, "B"), januaryDay(3), januaryDay(10))
-	syncThrough(t, januaryBank(), "--quicken", bundleA.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundleA.Dir)
 	idA := soleSnapshotIDUnder(t, home)
-	syncThrough(t, fakeValet{"FXUSDCAD": {"2017-01-05": "1.3300", "2017-01-06": "1.3350"}}, "--quicken", bundleB.Dir)
+	syncThrough(t, home, fakeValet{"FXUSDCAD": {"2017-01-05": "1.3300", "2017-01-06": "1.3350"}}, "--quicken", bundleB.Dir)
 	source := &recordingValet{next: emptyValet()}
 
-	stdout := syncThrough(t, source, "--from", idA)
+	stdout := syncThrough(t, home, source, "--from", idA)
 
-	assert.Equal(t, "date\n2017-01-03\n2017-01-04\n2017-01-05\n2017-01-06\n", storedRateDates(t))
+	assert.Equal(t, "date\n2017-01-03\n2017-01-04\n2017-01-05\n2017-01-06\n", storedRateDates(t, home))
 	assert.Equal(t, []string{"FXUSDCAD 2017-01-07"}, source.requested())
 	assert.Contains(t, strings.Split(stdout, "\n"), "Rates     USD/CAD 2017-01-03 to 2017-01-06 (up to date)")
 }
 
 func Test_run_sync_asks_only_for_the_dates_after_the_last_stored_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
-	syncThrough(t, januaryBank(), "--quicken", bundle.Dir)
+	syncThrough(t, home, januaryBank(), "--quicken", bundle.Dir)
 	source := &recordingValet{next: fakeValet{"FXUSDCAD": {
 		"2017-01-03": "1.3435", "2017-01-04": "1.3315", "2017-01-05": "1.3300", "2017-01-06": "1.3350",
 	}}}
 
-	stdout := syncThrough(t, source, "--quicken", bundle.Dir)
+	stdout := syncThrough(t, home, source, "--quicken", bundle.Dir)
 
 	assert.Equal(t, []string{"FXUSDCAD 2017-01-05"}, source.requested())
-	assert.Equal(t, "date\n2017-01-03\n2017-01-04\n2017-01-05\n2017-01-06\n", storedRateDates(t))
+	assert.Equal(t, "date\n2017-01-03\n2017-01-04\n2017-01-05\n2017-01-06\n", storedRateDates(t, home))
 	assert.Contains(t, strings.Split(stdout, "\n"), "Rates     USD/CAD 2017-01-03 to 2017-01-06 (2 new)")
 }
 
@@ -838,11 +873,11 @@ type countedSync struct {
 }
 
 // syncCountingRateRequests runs quarry sync on bundle with a rates source that counts its calls.
-func syncCountingRateRequests(bundle v9fixture.Bundle, args ...string) countedSync {
+func syncCountingRateRequests(home string, bundle v9fixture.Bundle, args ...string) countedSync {
 	var out, errOut bytes.Buffer
 	counter := &countingRates{}
-	env := testEnv(&out, &errOut)
-	env.NewServer = newServerFactory(env.BuildInfo, duckstore.WithRates(counter))
+	env := testEnvIn(home, &out, &errOut)
+	env.NewServer = newServerFactory(env.BuildInfo, homeAt(home), duckstore.WithRates(counter))
 
 	exitCode := runWith(context.Background(), append([]string{"sync", "--quicken", bundle.Dir}, args...), env)
 
@@ -883,12 +918,14 @@ func hasRatesLine(stdout string) bool {
 }
 
 func Test_run_sync_makes_no_rate_request_when_it_fails_before_the_swap(t *testing.T) {
+	t.Parallel()
 	for _, c := range failuresBeforeTheSwap() {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundle := c.write(t, filepath.Join(home, "Documents"))
 
-			got := syncCountingRateRequests(bundle)
+			got := syncCountingRateRequests(home, bundle)
 
 			assert.Equal(t, 1, got.exitCode)
 			assert.Zero(t, got.requests)
@@ -898,10 +935,11 @@ func Test_run_sync_makes_no_rate_request_when_it_fails_before_the_swap(t *testin
 }
 
 func Test_run_sync_makes_one_rate_request_when_the_store_is_built(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
 
-	got := syncCountingRateRequests(bundle)
+	got := syncCountingRateRequests(home, bundle)
 
 	require.Equal(t, 0, got.exitCode, got.stderr)
 	assert.Equal(t, 1, got.requests)
@@ -909,12 +947,14 @@ func Test_run_sync_makes_one_rate_request_when_the_store_is_built(t *testing.T) 
 }
 
 func Test_run_sync_json_makes_no_rate_request_when_it_fails_before_the_swap(t *testing.T) {
+	t.Parallel()
 	for _, c := range failuresBeforeTheSwap() {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundle := c.write(t, filepath.Join(home, "Documents"))
 
-			got := syncCountingRateRequests(bundle, "--json")
+			got := syncCountingRateRequests(home, bundle, "--json")
 
 			assert.Equal(t, 1, got.exitCode)
 			assert.Zero(t, got.requests)
@@ -923,19 +963,21 @@ func Test_run_sync_json_makes_no_rate_request_when_it_fails_before_the_swap(t *t
 }
 
 func Test_run_sync_json_prints_nothing_when_the_bundle_is_not_open_in_quicken(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := closedWALBundle(t, filepath.Join(home, "Documents"))
 
-	got := syncCountingRateRequests(bundle, "--json")
+	got := syncCountingRateRequests(home, bundle, "--json")
 
 	assert.Empty(t, got.stdout)
 }
 
 func Test_run_sync_json_reports_no_store_when_the_schema_changed(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := missingSchemaBundle(t, filepath.Join(home, "Documents"))
 
-	got := syncCountingRateRequests(bundle, "--json")
+	got := syncCountingRateRequests(home, bundle, "--json")
 
 	var doc map[string]json.RawMessage
 	require.NoError(t, json.Unmarshal([]byte(got.stdout), &doc))
@@ -943,10 +985,11 @@ func Test_run_sync_json_reports_no_store_when_the_schema_changed(t *testing.T) {
 }
 
 func Test_run_sync_json_reports_no_rates_when_validation_fails(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := unreconciledBundle(t, filepath.Join(home, "Documents"))
 
-	got := syncCountingRateRequests(bundle, "--json")
+	got := syncCountingRateRequests(home, bundle, "--json")
 
 	var doc struct {
 		Store map[string]json.RawMessage `json:"store"`
@@ -956,10 +999,11 @@ func Test_run_sync_json_reports_no_rates_when_validation_fails(t *testing.T) {
 }
 
 func Test_run_sync_json_makes_one_rate_request_and_reports_rates_when_the_store_is_built(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), januaryDay(3))
 
-	got := syncCountingRateRequests(bundle, "--json")
+	got := syncCountingRateRequests(home, bundle, "--json")
 
 	require.Equal(t, 0, got.exitCode, got.stderr)
 	assert.Equal(t, 1, got.requests)

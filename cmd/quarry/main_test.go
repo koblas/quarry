@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"runtime/debug"
+	"testing"
 	"time"
 
 	"github.com/koblas/quarry/internal/cli"
@@ -34,10 +37,54 @@ const testHome = "/quarry-test-home-that-does-not-exist"
 // testQuarryBinary is the path testEnv reports for the running quarry, outside $TMPDIR.
 const testQuarryBinary = "/opt/quarry-test/bin/quarry"
 
-// testEnv is defaultEnv with its sync fetching through fixedRates and no way to find or start a child.
-func testEnv(stdout, stderr io.Writer) cli.Env {
-	env := defaultEnv(stdout, stderr)
-	env.NewServer = newServerFactory(env.BuildInfo, fixedRates())
+// realHome is the $HOME the test binary started with, before TestMain replaced it.
+var realHome string
+
+// TestMain points $HOME at a path that does not exist, so a test still reading the process's home
+// fails instead of reaching the real one, and fixes the local zone so every Taken time prints in EDT.
+func TestMain(m *testing.M) {
+	realHome, _ = os.UserHomeDir()
+	// The re-executed quarry mcp keeps the HOME its parent test gave it.
+	if os.Getenv(mcpPipeSubprocessEnv) != "1" {
+		if err := os.Setenv("HOME", testHome); err != nil {
+			panic(err)
+		}
+	}
+	time.Local = time.FixedZone("EDT", -4*60*60) //nolint:gosmopolitan // the Taken column prints the local zone
+	os.Exit(m.Run())
+}
+
+// errHomeUnset is what homeAt("") fails with: os.UserHomeDir's error when $HOME is unset.
+var errHomeUnset = errors.New("$HOME is not defined")
+
+// homeAt is the homeLookup that always finds home, or fails as os.UserHomeDir does with $HOME unset
+// when home is "". A test passing it to the wiring needs no t.Setenv, so it can run in parallel.
+func homeAt(home string) homeLookup {
+	return func() (string, error) {
+		if home == "" {
+			return "", errHomeUnset
+		}
+		return home, nil
+	}
+}
+
+// newTestHome is a fresh temporary home directory for a test to pass to testEnvIn and the *In helpers.
+func newTestHome(tb testing.TB) string {
+	tb.Helper()
+	return tb.TempDir()
+}
+
+// testEnvIn is the test wiring over home ("" for an unset $HOME): testEnvWith(homeAt(home)).
+func testEnvIn(home string, stdout, stderr io.Writer) cli.Env {
+	return testEnvWith(homeAt(home), stdout, stderr)
+}
+
+// testEnvWith is the process wiring over lookup, with its sync fetching through fixedRates and no
+// way to find or start a child.
+func testEnvWith(lookup homeLookup, stdout, stderr io.Writer) cli.Env {
+	info, _ := debug.ReadBuildInfo()
+	env := envFor(info, lookup, stdout, stderr)
+	env.NewServer = newServerFactory(env.BuildInfo, lookup, fixedRates())
 	env.RunTool = func(context.Context, string, ...string) ([]byte, []byte, int, error) {
 		return nil, nil, -1, errNoChildren
 	}
@@ -47,7 +94,7 @@ func testEnv(stdout, stderr io.Writer) cli.Env {
 	return env
 }
 
-// run is the command line over testEnv: what runProcess is over the real wiring.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return runWith(ctx, args, testEnv(stdout, stderr))
+// runIn is run over testEnvIn(home).
+func runIn(ctx context.Context, home string, args []string, stdout, stderr io.Writer) int {
+	return runWith(ctx, args, testEnvIn(home, stdout, stderr))
 }

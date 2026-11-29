@@ -41,7 +41,8 @@ func stringMap(t *testing.T, db *duckdb.DB, query string) map[string]string {
 
 // No ZTRANSFER legs, so Rows counts 0 transfers and Transfers says none.
 func Test_run_imports_the_quicken_data_into_a_new_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -71,7 +72,7 @@ func Test_run_imports_the_quicken_data_into_a_new_store(t *testing.T) {
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	require.Empty(t, stderr.String())
@@ -160,7 +161,8 @@ func Test_run_imports_the_quicken_data_into_a_new_store(t *testing.T) {
 }
 
 func Test_run_refuses_an_unmappable_value_and_keeps_the_snapshot(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	quarryDir := filepath.Join(home, "Library", "Application Support", "quarry")
 	require.NoError(t, os.MkdirAll(quarryDir, 0o700))
 	storePath := filepath.Join(quarryDir, "quarry.duckdb")
@@ -170,7 +172,7 @@ func Test_run_refuses_an_unmappable_value_and_keeps_the_snapshot(t *testing.T) {
 	b.Account(v9fixture.AccountRow{Name: "Euro Savings", Type: "SAVINGS", Currency: "EUR", Active: true})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -190,7 +192,8 @@ func Test_run_refuses_an_unmappable_value_and_keeps_the_snapshot(t *testing.T) {
 }
 
 func Test_run_records_an_import_runs_row_for_the_build(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -209,7 +212,7 @@ func Test_run_records_an_import_runs_row_for_the_build(t *testing.T) {
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, _, _ := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, _, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	snapshotsDir := snapshotsDir(home)
@@ -242,18 +245,19 @@ func Test_run_records_an_import_runs_row_for_the_build(t *testing.T) {
 }
 
 func Test_run_sync_from_keeps_the_earlier_build_in_import_runs(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	snapshotsDir := filepath.Join(storeDirUnder(home), "snapshots")
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "DocumentsA"), "Chequing"))
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "DocumentsA"), "Chequing"))
 	earlierManifest := onlyFileWithSuffix(t, snapshotsDir, ".json")
 	earlierStore := filepath.Join(home, "earlier.duckdb")
 	require.NoError(t, os.Rename(storePathUnder(home), earlierStore))
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "DocumentsB"), "Savings"))
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "DocumentsB"), "Savings"))
 	laterManifest := manifestOtherThan(t, snapshotsDir, earlierManifest)
 	require.NoError(t, os.Rename(earlierStore, storePathUnder(home)))
 	rowsBefore := importRunRowsAsText(t, home)
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--from", strings.TrimSuffix(filepath.Base(laterManifest), ".json")})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", strings.TrimSuffix(filepath.Base(laterManifest), ".json")})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	rowsAfter := importRunRowsAsText(t, home)
@@ -264,12 +268,13 @@ func Test_run_sync_from_keeps_the_earlier_build_in_import_runs(t *testing.T) {
 }
 
 func Test_run_sync_from_warns_and_restarts_history_when_the_previous_store_is_not_a_duckdb_database(t *testing.T) {
-	home := newHome(t)
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
+	t.Parallel()
+	home := newTestHome(t)
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
 	manifest := onlyFileWithSuffix(t, filepath.Join(storeDirUnder(home), "snapshots"), ".json")
 	require.NoError(t, os.WriteFile(storePathUnder(home), []byte("this is not a database"), 0o600))
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--from", strings.TrimSuffix(filepath.Base(manifest), ".json")})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", strings.TrimSuffix(filepath.Base(manifest), ".json")})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: cannot carry import history, findings or exchange rates forward from the previous store (the file is not a DuckDB database); "+
@@ -278,12 +283,13 @@ func Test_run_sync_from_warns_and_restarts_history_when_the_previous_store_is_no
 }
 
 func Test_run_sync_from_warns_and_restarts_history_when_the_previous_run_has_the_largest_id(t *testing.T) {
-	home := newHome(t)
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
+	t.Parallel()
+	home := newTestHome(t)
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
 	id := snapshotID(onlyFileWithSuffix(t, filepath.Join(storeDirUnder(home), "snapshots"), ".sqlite"))
 	editStore(t, home, "UPDATE import_runs SET id = 9223372036854775807")
 
-	exitCode, _, stderr := runSyncFrom(t, id)
+	exitCode, _, stderr := runSyncFrom(t, home, id)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: cannot carry import history forward from the previous store (its import_runs table has an id too large to follow); "+

@@ -47,14 +47,6 @@ type snapshotFixture struct {
 	verified bool
 }
 
-// pinLocalZone makes the Taken column print in UTC-4, named EDT, wherever the test runs.
-func pinLocalZone(t *testing.T) {
-	t.Helper()
-	saved := time.Local                          //nolint:gosmopolitan // the Taken column prints the local zone
-	time.Local = time.FixedZone("EDT", -4*60*60) //nolint:gosmopolitan // the Taken column prints the local zone
-	t.Cleanup(func() { time.Local = saved })     //nolint:gosmopolitan // restores the zone
-}
-
 // writeSnapshots writes fixtures into the snapshots folder under home: each
 // .sqlite as a sparse file of the given size, each manifest through Manifest.Encode.
 func writeSnapshots(t *testing.T, home string, fixtures ...snapshotFixture) string {
@@ -88,10 +80,10 @@ func buildStoreFrom(t *testing.T, home, snapshotPath string) {
 }
 
 // runSnapshots runs quarry snapshots, returning its exit code, stdout and stderr.
-func runSnapshots(t *testing.T) (int, string, string) {
+func runSnapshots(t *testing.T, home string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	exitCode := run(context.Background(), []string{"snapshots"}, &out, &errOut)
+	exitCode := runIn(context.Background(), home, []string{"snapshots"}, &out, &errOut)
 	return exitCode, out.String(), errOut.String()
 }
 
@@ -104,8 +96,8 @@ func olderPair() []snapshotFixture {
 }
 
 func Test_run_snapshots_lists_newest_first_marks_the_stores_snapshot_and_totals_the_size(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: "20260927T143005Z", bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, verified: true},
 		snapshotFixture{id: "20260930T141502Z", bytes: middleBytes, taken: time.Date(2026, 9, 30, 14, 15, 2, 0, time.UTC), source: homeQuicken, verified: true},
@@ -113,7 +105,7 @@ func Test_run_snapshots_lists_newest_first_marks_the_stores_snapshot_and_totals_
 	)
 	buildStoreFrom(t, home, filepath.Join(dir, "20260930T141502Z.sqlite"))
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -126,12 +118,12 @@ func Test_run_snapshots_lists_newest_first_marks_the_stores_snapshot_and_totals_
 }
 
 func Test_run_snapshots_warns_about_an_unknown_config_key_and_still_lists(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n", stderr)
@@ -143,14 +135,14 @@ func Test_run_snapshots_warns_about_an_unknown_config_key_and_still_lists(t *tes
 }
 
 func Test_run_snapshots_marks_a_schema_mismatch_and_a_missing_manifest(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home,
 		snapshotFixture{id: "20260927T143005Z", bytes: oldestBytes},
 		snapshotFixture{id: "20260929T090011Z", bytes: middleBytes, taken: time.Date(2026, 9, 29, 9, 0, 11, 0, time.UTC), source: homeQuicken},
 	)
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -162,9 +154,10 @@ func Test_run_snapshots_marks_a_schema_mismatch_and_a_missing_manifest(t *testin
 }
 
 func Test_run_snapshots_with_none_taken_yet_says_how_to_take_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "ID  Taken  Size  Source  Status\n", stdout)
@@ -173,12 +166,12 @@ func Test_run_snapshots_with_none_taken_yet_says_how_to_take_one(t *testing.T) {
 }
 
 func Test_run_snapshots_warns_when_the_store_cannot_be_read(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: cannot tell which snapshot the store was built from: the file is not a DuckDB database\n", stderr)
@@ -227,24 +220,23 @@ func (c recordedClass) jsonWarnings(recorded string) []string {
 
 // snapshotsRecordedCell runs the snapshots command through run beside olderPair and a store built from
 // recordedID recorded as c has it; it returns the recorded path and the run's result.
-func snapshotsRecordedCell(t *testing.T, c recordedClass, run func(*testing.T) (int, string, string)) (string, int, string, string) {
+func snapshotsRecordedCell(t *testing.T, c recordedClass, run func(*testing.T, string) (int, string, string)) (string, int, string, string) {
 	t.Helper()
-	pinLocalZone(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	recorded := buildStoreFromClass(t, home, recordedID, c)
-	exitCode, stdout, stderr := run(t)
+	exitCode, stdout, stderr := run(t, home)
 	return recorded, exitCode, stdout, stderr
 }
 
 func Test_run_snapshots_warns_and_marks_nothing_when_the_recorded_snapshot_cannot_be_read(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	pinLocalZone(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	buildStoreFromUnreadable(t, home, recordedID)
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, cannotTellPrefix+"cannot read ~/Backup/"+recordedID+".sqlite: permission denied\n", stderr)
@@ -256,8 +248,10 @@ func Test_run_snapshots_warns_and_marks_nothing_when_the_recorded_snapshot_canno
 }
 
 func Test_run_snapshots_recorded_snapshot_cells(t *testing.T) {
+	t.Parallel()
 	for _, c := range recordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, exitCode, stdout, stderr := snapshotsRecordedCell(t, c, runSnapshots)
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -272,8 +266,10 @@ func Test_run_snapshots_recorded_snapshot_cells(t *testing.T) {
 }
 
 func Test_run_snapshots_json_recorded_snapshot_cells(t *testing.T) {
+	t.Parallel()
 	for _, c := range recordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			recorded, exitCode, stdout, stderr := snapshotsRecordedCell(t, c, runSnapshotsJSON)
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -304,11 +300,12 @@ const noSnapshotsLine = "quarry: no snapshots in " + snapshotsShown + " yet; run
 const cannotTellPrefix = "quarry: warning: cannot tell which snapshot the store was built from: "
 
 func Test_run_snapshots_refuses_a_malformed_config_with_nothing_on_stdout(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	writeConfig(t, home, "[snapshots\nkeep = 24\n")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -316,6 +313,7 @@ func Test_run_snapshots_refuses_a_malformed_config_with_nothing_on_stdout(t *tes
 }
 
 func Test_run_snapshots_refuses_a_bad_config_value_with_nothing_on_stdout(t *testing.T) {
+	t.Parallel()
 	cases := append([]badConfigValue{{
 		name: "keep below one", content: "snapshots.keep = 0\n",
 		line: configShown + ": snapshots.keep must be a whole number of 1 or more, got 0",
@@ -323,11 +321,12 @@ func Test_run_snapshots_refuses_a_bad_config_value_with_nothing_on_stdout(t *tes
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeSnapshots(t, home, olderPair()...)
 			writeConfig(t, home, c.content)
 
-			exitCode, stdout, stderr := runSnapshots(t)
+			exitCode, stdout, stderr := runSnapshots(t, home)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -337,11 +336,12 @@ func Test_run_snapshots_refuses_a_bad_config_value_with_nothing_on_stdout(t *tes
 }
 
 func Test_run_snapshots_refuses_a_config_it_cannot_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	require.NoError(t, os.MkdirAll(filepath.Join(storeDirUnder(home), "config.toml"), 0o700))
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -349,12 +349,12 @@ func Test_run_snapshots_refuses_a_config_it_cannot_read(t *testing.T) {
 }
 
 func Test_run_snapshots_never_looks_for_the_quicken_path_it_is_configured_with(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()[0])
 	writeConfig(t, home, "quicken.path = \"~/Books/Missing.quicken\"\n")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -365,6 +365,7 @@ func Test_run_snapshots_never_looks_for_the_quicken_path_it_is_configured_with(t
 }
 
 func Test_run_snapshots_prune_and_status_name_themselves_when_the_home_directory_cannot_be_resolved(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -377,9 +378,10 @@ func Test_run_snapshots_prune_and_status_name_themselves_when_the_home_directory
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", "")
+			t.Parallel()
+			home := ""
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -390,6 +392,7 @@ func Test_run_snapshots_prune_and_status_name_themselves_when_the_home_directory
 
 // LoadConfig is stubbed, so the refusal comes from the snapshots factory's own home lookup.
 func Test_run_snapshots_and_prune_factories_name_themselves_when_the_home_directory_cannot_be_resolved(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -401,9 +404,10 @@ func Test_run_snapshots_and_prune_factories_name_themselves_when_the_home_direct
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", "")
+			t.Parallel()
+			home := ""
 			var stdout, stderr bytes.Buffer
-			env := testEnv(&stdout, &stderr)
+			env := testEnvIn(home, &stdout, &stderr)
 			env.LoadConfig = func(string) (config.Config, error) { return config.Config{}, nil }
 
 			exitCode := runWith(context.Background(), c.args, env)
@@ -416,16 +420,18 @@ func Test_run_snapshots_and_prune_factories_name_themselves_when_the_home_direct
 }
 
 func Test_run_snapshots_reports_a_failed_stdout_write_and_prints_no_note(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	var stderr bytes.Buffer
 
-	exitCode := run(context.Background(), []string{"snapshots"}, failingWriter{err: errNoSpace}, &stderr)
+	exitCode := runIn(context.Background(), home, []string{"snapshots"}, failingWriter{err: errNoSpace}, &stderr)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, "quarry: cannot write the result to stdout: no space left on device\n", stderr.String())
 }
 
 func Test_run_snapshots_refuses_a_snapshots_folder_it_cannot_read(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		mode os.FileMode
@@ -436,13 +442,14 @@ func Test_run_snapshots_refuses_a_snapshots_folder_it_cannot_read(t *testing.T) 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			skipAsRoot(t)
-			home := newHome(t)
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, olderPair()...)
 			require.NoError(t, os.Chmod(dir, c.mode))
 			t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-			exitCode, stdout, stderr := runSnapshots(t)
+			exitCode, stdout, stderr := runSnapshots(t, home)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -452,12 +459,13 @@ func Test_run_snapshots_refuses_a_snapshots_folder_it_cannot_read(t *testing.T) 
 }
 
 func Test_run_snapshots_says_it_was_interrupted(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exitCode, stdout, stderr := runCapture(ctx, []string{"snapshots"})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"snapshots"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -465,10 +473,11 @@ func Test_run_snapshots_says_it_was_interrupted(t *testing.T) {
 }
 
 func Test_run_snapshots_prints_the_no_snapshots_note_before_the_store_warning(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "ID  Taken  Size  Source  Status\n", stdout)
@@ -476,13 +485,13 @@ func Test_run_snapshots_prints_the_no_snapshots_note_before_the_store_warning(t 
 }
 
 func Test_run_snapshots_warns_when_the_store_has_no_import_history(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, olderPair()[0])
 	buildStoreFrom(t, home, filepath.Join(dir, "20260927T143005Z.sqlite"))
 	editStore(t, home, "DELETE FROM import_runs")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, cannotTellPrefix+"the store has no import history\n", stderr)
@@ -493,12 +502,12 @@ func Test_run_snapshots_warns_when_the_store_has_no_import_history(t *testing.T)
 }
 
 func Test_run_snapshots_warns_when_a_store_of_another_format_names_no_snapshot(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, olderPair()[0])
 	writeStoreFixture(t, home, "CREATE TABLE import_runs (id BIGINT, snapshot_path VARCHAR);")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, cannotTellPrefix+"the store was built by another version of quarry\n", stderr)
@@ -509,8 +518,8 @@ func Test_run_snapshots_warns_when_a_store_of_another_format_names_no_snapshot(t
 }
 
 func Test_run_snapshots_shows_unknown_for_a_taken_at_or_source_the_manifest_does_not_hold(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: "20260927T143005Z", bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken},
 		snapshotFixture{id: "20260929T090011Z", bytes: middleBytes, taken: time.Date(2026, 9, 29, 9, 0, 11, 0, time.UTC), source: "", verified: true},
@@ -518,7 +527,7 @@ func Test_run_snapshots_shows_unknown_for_a_taken_at_or_source_the_manifest_does
 	unparsable := `{"snapshot":{"source":"` + homeQuicken + `","taken_at":"last tuesday"},"schema":{"verified":false}}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, "20260927T143005Z.json"), []byte(unparsable), 0o600))
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -536,10 +545,10 @@ const (
 )
 
 // runSnapshotsJSON runs quarry snapshots --json, returning its exit code, stdout and stderr.
-func runSnapshotsJSON(t *testing.T) (int, string, string) {
+func runSnapshotsJSON(t *testing.T, home string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	exitCode := run(context.Background(), []string{"snapshots", "--json"}, &out, &errOut)
+	exitCode := runIn(context.Background(), home, []string{"snapshots", "--json"}, &out, &errOut)
 	return exitCode, out.String(), errOut.String()
 }
 
@@ -567,14 +576,15 @@ func jsonStoreSnapshot(t *testing.T, stdout string) string {
 }
 
 func Test_run_snapshots_json_prints_the_ruled_document_for_two_snapshots_and_a_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: olderID, bytes: middleBytes, taken: time.Date(2026, 9, 29, 9, 0, 11, 0, time.UTC), source: homeQuicken, sha256: "aaaa", verified: false},
 		snapshotFixture{id: newestID, bytes: newestBytes, taken: time.Date(2026, 9, 30, 14, 15, 2, 0, time.UTC), source: homeQuicken, sha256: "bbbb", verified: true},
 	)
 	buildStoreFrom(t, home, filepath.Join(dir, newestID+".sqlite"))
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -616,10 +626,11 @@ func Test_run_snapshots_json_prints_the_ruled_document_for_two_snapshots_and_a_s
 }
 
 func Test_run_snapshots_json_nulls_every_manifest_field_but_keeps_the_keys_for_a_snapshot_with_none(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -647,12 +658,13 @@ func Test_run_snapshots_json_nulls_every_manifest_field_but_keeps_the_keys_for_a
 }
 
 func Test_run_snapshots_json_nulls_only_taken_at_when_the_manifest_holds_an_unparsable_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, sha256: "aaaa", verified: true})
 	unparsable := `{"snapshot":{"source":"` + homeQuicken + `","taken_at":"last tuesday","sha256":"aaaa"},"schema":{"verified":true}}`
 	require.NoError(t, os.WriteFile(filepath.Join(dir, oldestID+".json"), []byte(unparsable), 0o600))
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	entries := jsonEntries(t, stdout)
@@ -665,10 +677,11 @@ func Test_run_snapshots_json_nulls_only_taken_at_when_the_manifest_holds_an_unpa
 }
 
 func Test_run_snapshots_json_nulls_only_source_when_the_manifest_holds_an_empty_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: "", sha256: "aaaa", verified: true})
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	entries := jsonEntries(t, stdout)
@@ -688,11 +701,12 @@ func writeManifestJSON(t *testing.T, dir, id, snapshotJSON string) {
 }
 
 func Test_run_snapshots_json_reports_the_size_on_disk_and_not_the_size_the_manifest_records(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 	writeManifestJSON(t, dir, oldestID, `{"source":"`+homeQuicken+`","taken_at":"2026-09-27T14:30:05Z","bytes":999,"sha256":"aaaa"}`)
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	entries := jsonEntries(t, stdout)
@@ -701,11 +715,12 @@ func Test_run_snapshots_json_reports_the_size_on_disk_and_not_the_size_the_manif
 }
 
 func Test_run_snapshots_json_prints_taken_at_in_UTC_whatever_offset_the_manifest_records(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 	writeManifestJSON(t, dir, oldestID, `{"source":"`+homeQuicken+`","taken_at":"2026-09-27T10:30:05-04:00","bytes":1240000,"sha256":"aaaa"}`)
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	entries := jsonEntries(t, stdout)
@@ -714,11 +729,12 @@ func Test_run_snapshots_json_prints_taken_at_in_UTC_whatever_offset_the_manifest
 }
 
 func Test_run_snapshots_json_passes_an_empty_recorded_sha256_through_as_an_empty_string(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 	writeManifestJSON(t, dir, oldestID, `{"source":"`+homeQuicken+`","taken_at":"2026-09-27T14:30:05Z","bytes":1240000,"sha256":""}`)
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	entries := jsonEntries(t, stdout)
@@ -727,9 +743,10 @@ func Test_run_snapshots_json_passes_an_empty_recorded_sha256_through_as_an_empty
 }
 
 func Test_run_snapshots_json_prints_an_empty_list_and_the_no_snapshots_line_when_none_are_taken(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, noSnapshotsLine, stderr)
@@ -748,7 +765,8 @@ func Test_run_snapshots_json_prints_an_empty_list_and_the_no_snapshots_line_when
 }
 
 func Test_run_snapshots_json_lists_config_then_no_snapshots_then_store_warnings_and_prefixes_them_on_stderr(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	writeNonDuckDBStore(t, home)
 	configWarning := configShown + ": unknown key snapshot.keep; quarry ignores it"
@@ -757,7 +775,7 @@ func Test_run_snapshots_json_lists_config_then_no_snapshots_then_store_warnings_
 	absoluteNoSnapshots := "no snapshots in " + snapshotsDir(home) + " yet; run quarry sync to take one"
 	storeWarning := "cannot tell which snapshot the store was built from: the file is not a DuckDB database"
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, ""+
@@ -780,6 +798,7 @@ func Test_run_snapshots_json_lists_config_then_no_snapshots_then_store_warnings_
 }
 
 func Test_run_snapshots_json_gives_a_null_store_snapshot_when_the_store_cannot_name_one(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, home, dir string)
@@ -802,11 +821,12 @@ func Test_run_snapshots_json_gives_a_null_store_snapshot_when_the_store_cannot_n
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, olderPair()[0])
 			c.setup(t, home, dir)
 
-			exitCode, stdout, stderr := runSnapshotsJSON(t)
+			exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Equal(t, "null", jsonStoreSnapshot(t, stdout))
@@ -815,6 +835,7 @@ func Test_run_snapshots_json_gives_a_null_store_snapshot_when_the_store_cannot_n
 }
 
 func Test_run_snapshots_json_names_the_recorded_path_and_marks_nothing_when_no_listed_snapshot_is_the_stores(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		recorded func(home, dir string) string
@@ -829,12 +850,13 @@ func Test_run_snapshots_json_names_the_recorded_path_and_marks_nothing_when_no_l
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, olderPair()...)
 			recorded := c.recorded(home, dir)
 			buildStoreFrom(t, home, recorded)
 
-			exitCode, stdout, stderr := runSnapshotsJSON(t)
+			exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -849,10 +871,11 @@ func Test_run_snapshots_json_names_the_recorded_path_and_marks_nothing_when_no_l
 }
 
 func Test_run_snapshots_json_reports_keep_from_the_config(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "[snapshots]\nkeep = 24\n")
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	var doc struct {
@@ -900,7 +923,7 @@ func readDirWithVariants(pairs ...[2]string) func(string) ([]fs.DirEntry, error)
 func runSnapshotsWithReadDir(t *testing.T, home string, readDir func(string) ([]fs.DirEntry, error), opts []snapshot.Option, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.NewSnapshots = func(context.Context, string) (*snapshot.Server, error) {
 		return snapshot.NewServer(append([]snapshot.Option{
 			snapshot.WithSnapshotDir(snapshotsDirUnder(home)),
@@ -913,8 +936,8 @@ func runSnapshotsWithReadDir(t *testing.T, home string, readDir func(string) ([]
 }
 
 func Test_run_snapshots_lists_one_of_two_letter_cases_and_warns_naming_both(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home,
 		snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, verified: true})
 	readDir := readDirWithVariant(oldestID+".SQLITE", oldestID+".sqlite")
@@ -931,7 +954,8 @@ func Test_run_snapshots_lists_one_of_two_letter_cases_and_warns_naming_both(t *t
 }
 
 func Test_run_snapshots_json_warns_about_a_stray_letter_case_with_the_absolute_folder(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 	readDir := readDirWithVariant(oldestID+".SQLITE", oldestID+".sqlite")
 
@@ -956,7 +980,7 @@ func Test_run_snapshots_json_warns_about_a_stray_letter_case_with_the_absolute_f
 // twoStrayCases is one ID holding a stray letter case of its snapshot and of its manifest.
 func twoStrayCases(t *testing.T) (string, string, func(string) ([]fs.DirEntry, error)) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, verified: true})
 	readDir := readDirWithVariants(
@@ -973,6 +997,7 @@ const (
 )
 
 func Test_run_snapshots_warns_on_stderr_about_each_stray_letter_case_of_one_id_snapshot_first(t *testing.T) {
+	t.Parallel()
 	home, _, readDir := twoStrayCases(t)
 
 	exitCode, _, stderr := runSnapshotsWithReadDir(t, home, readDir, nil)
@@ -984,6 +1009,7 @@ func Test_run_snapshots_warns_on_stderr_about_each_stray_letter_case_of_one_id_s
 }
 
 func Test_run_snapshots_json_warns_about_each_stray_letter_case_of_one_id_snapshot_first(t *testing.T) {
+	t.Parallel()
 	home, dir, readDir := twoStrayCases(t)
 
 	exitCode, stdout, stderr := runSnapshotsWithReadDir(t, home, readDir, nil, "--json")
@@ -997,7 +1023,8 @@ func Test_run_snapshots_json_warns_about_each_stray_letter_case_of_one_id_snapsh
 }
 
 func Test_run_snapshots_json_puts_the_stray_letter_case_warning_between_the_config_and_store_warnings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	dir := writeSnapshots(t, home, snapshotFixture{id: oldestID, bytes: oldestBytes})
 	writeNonDuckDBStore(t, home)
@@ -1035,6 +1062,7 @@ func recordingRemove(removed *[]string) snapshot.Option {
 }
 
 func Test_run_snapshots_prune_is_silent_about_a_stray_letter_case(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		args        []string
@@ -1090,8 +1118,8 @@ func Test_run_snapshots_prune_is_silent_about_a_stray_letter_case(t *testing.T) 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, olderPair()...)
 			buildStoreFrom(t, home, filepath.Join(dir, recordedID+".sqlite"))
 			readDir := readDirWithVariant(oldestID+".SQLITE", oldestID+".sqlite")
@@ -1132,7 +1160,8 @@ func dirNames(t *testing.T, dir string) []string {
 }
 
 func Test_run_snapshots_json_lists_an_upper_case_sqlite_snapshot_with_its_on_disk_paths(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, sha256: "aaaa", verified: true},
 		snapshotFixture{id: newestID, bytes: newestBytes, taken: time.Date(2026, 9, 30, 14, 15, 2, 0, time.UTC), source: homeQuicken, sha256: "bbbb", verified: true},
@@ -1144,7 +1173,7 @@ func Test_run_snapshots_json_lists_an_upper_case_sqlite_snapshot_with_its_on_dis
 		"20260930T141502Z.json", "20260930T141502Z.sqlite",
 	}, dirNames(t, dir))
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1186,22 +1215,23 @@ func Test_run_snapshots_json_lists_an_upper_case_sqlite_snapshot_with_its_on_dis
 }
 
 func Test_run_snapshots_json_gives_an_upper_case_manifest_its_on_disk_path(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: newestID, bytes: newestBytes, taken: time.Date(2026, 9, 30, 14, 15, 2, 0, time.UTC), source: homeQuicken, verified: true},
 	)
 	require.NoError(t, os.Rename(filepath.Join(dir, newestID+".json"), filepath.Join(dir, newestID+".JSON")))
 	require.Equal(t, []string{"20260930T141502Z.JSON", "20260930T141502Z.sqlite"}, dirNames(t, dir))
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Contains(t, stdout, "\"manifest\": \""+dir+"/20260930T141502Z.JSON\",")
 }
 
 func Test_run_snapshots_lists_an_upper_case_sqlite_snapshot_like_a_lowercase_one(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		snapshotFixture{id: oldestID, bytes: oldestBytes, taken: time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC), source: homeQuicken, verified: true},
 		snapshotFixture{id: newestID, bytes: newestBytes, taken: time.Date(2026, 9, 30, 14, 15, 2, 0, time.UTC), source: homeQuicken, verified: true},
@@ -1209,7 +1239,7 @@ func Test_run_snapshots_lists_an_upper_case_sqlite_snapshot_like_a_lowercase_one
 	buildStoreFrom(t, home, renamedToUpperCase(t, dir, oldestID))
 	require.Contains(t, dirNames(t, dir), "20260927T143005Z.SQLITE")
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1221,6 +1251,7 @@ func Test_run_snapshots_lists_an_upper_case_sqlite_snapshot_like_a_lowercase_one
 }
 
 func Test_run_snapshots_prune_deletes_an_upper_case_sqlite_snapshot_and_its_manifest(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -1252,8 +1283,8 @@ func Test_run_snapshots_prune_deletes_an_upper_case_sqlite_snapshot_and_its_mani
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home,
 				pruneFixture(pruneOldest, oldestBytes, time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC)),
 				pruneFixture(pruneMiddle, keptBytes, time.Date(2026, 9, 29, 9, 0, 11, 0, time.UTC)),
@@ -1268,7 +1299,7 @@ func Test_run_snapshots_prune_deletes_an_upper_case_sqlite_snapshot_and_its_mani
 				"20260930T141502Z.json", "20260930T141502Z.sqlite",
 			}, dirNames(t, dir))
 
-			exitCode, stdout, stderr := runPrune(t, c.args...)
+			exitCode, stdout, stderr := runPrune(t, home, c.args...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1291,12 +1322,13 @@ func skipOnCaseSensitiveVolume(t *testing.T, dir string) {
 }
 
 func Test_run_sync_from_a_lowercased_id_names_no_snapshot_and_prunes_nothing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	older := oldSnapshots(1)
 	id, dir := syncThenWrite(t, home, append(newerSnapshots(keptSnapshots), older...)...)
 	lowered := strings.ToLower(id)
 
-	exitCode, stdout, stderr := runSyncFrom(t, lowered)
+	exitCode, stdout, stderr := runSyncFrom(t, home, lowered)
 
 	require.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -1305,13 +1337,13 @@ func Test_run_sync_from_a_lowercased_id_names_no_snapshot_and_prunes_nothing(t *
 }
 
 func Test_run_snapshots_marks_the_store_snapshot_recorded_in_lowercase(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	skipOnCaseSensitiveVolume(t, home)
 	dir := writeSnapshots(t, home, olderPair()...)
 	buildStoreFrom(t, home, filepath.Join(dir, strings.ToLower(olderPair()[1].id)+".sqlite"))
 
-	exitCode, stdout, stderr := runSnapshots(t)
+	exitCode, stdout, stderr := runSnapshots(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1323,13 +1355,13 @@ func Test_run_snapshots_marks_the_store_snapshot_recorded_in_lowercase(t *testin
 }
 
 func Test_run_snapshots_prune_keeps_the_store_snapshot_recorded_in_lowercase(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	skipOnCaseSensitiveVolume(t, home)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, strings.ToLower(pruneOldest)+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)

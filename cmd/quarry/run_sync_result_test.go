@@ -32,9 +32,9 @@ type failingWriter struct{ err error }
 func (w failingWriter) Write([]byte) (int, error) { return 0, w.err }
 
 // runWithFailingStdout runs args with every write to stdout failing with err, returning the exit code and stderr.
-func runWithFailingStdout(args []string, err error) (int, string) {
+func runWithFailingStdout(home string, args []string, err error) (int, string) {
 	var stderr bytes.Buffer
-	return run(context.Background(), args, failingWriter{err: err}, &stderr), stderr.String()
+	return runIn(context.Background(), home, args, failingWriter{err: err}, &stderr), stderr.String()
 }
 
 const referenceLabel = "hardkoded/quicken-skills@752107b+quarry.2"
@@ -127,10 +127,11 @@ func mustJSONFields(t *testing.T, raw []byte) map[string]json.RawMessage {
 }
 
 func Test_run_writes_a_verified_snapshot_and_reports_success(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -154,7 +155,8 @@ func Test_run_writes_a_verified_snapshot_and_reports_success(t *testing.T) {
 // The leftovers are backdated past the sweep's age gate: a fresh leftover
 // could belong to another sync still in flight.
 func Test_run_removes_leftover_partials_silently_before_syncing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	snapshotsDir := snapshotsDirUnder(home)
 	require.NoError(t, os.MkdirAll(snapshotsDir, 0o700))
@@ -166,7 +168,7 @@ func Test_run_removes_leftover_partials_silently_before_syncing(t *testing.T) {
 	require.NoError(t, os.Chtimes(leftover, old, old))
 	require.NoError(t, os.Chtimes(leftoverWAL, old, old))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -181,11 +183,12 @@ func Test_run_removes_leftover_partials_silently_before_syncing(t *testing.T) {
 // Once the build was reached, a stdout write failure points at --from
 // --json instead of the manifest: the store result no longer lives there alone.
 func Test_run_points_to_from_when_writing_stdout_fails_after_the_build(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	writeErr := errNoSpace
 
-	exitCode, stderr := runWithFailingStdout([]string{"sync", "--quicken", bundle.Dir}, writeErr)
+	exitCode, stderr := runWithFailingStdout(home, []string{"sync", "--quicken", bundle.Dir}, writeErr)
 
 	assert.Equal(t, 1, exitCode)
 	art := readSyncArtifacts(t, home)
@@ -196,10 +199,11 @@ func Test_run_points_to_from_when_writing_stdout_fails_after_the_build(t *testin
 }
 
 func Test_run_prints_the_manifest_as_json_with_the_json_flag(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -218,7 +222,8 @@ var errNoSpace = errors.New("no space left on device")
 // One assert.JSONEq against a full literal catches a wrong type, a missing
 // key, or a leaked display-only field (source_id, closed, active) at once.
 func Test_run_reports_the_store_result_alongside_the_manifest_as_json(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -246,7 +251,7 @@ func Test_run_reports_the_store_result_alongside_the_manifest_as_json(t *testing
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -292,7 +297,8 @@ func Test_run_reports_the_store_result_alongside_the_manifest_as_json(t *testing
 // Once the build was reached, a failed validation still writes the --json document
 // with "built": false, instead of returning before anything is written.
 func Test_run_prints_the_unbuilt_store_as_json_when_validation_fails(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Closed: true})
@@ -310,7 +316,7 @@ func Test_run_prints_the_unbuilt_store_as_json_when_validation_fails(t *testing.
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	assert.Equal(t, 1, exitCode)
 
@@ -360,6 +366,7 @@ func Test_run_prints_the_unbuilt_store_as_json_when_validation_fails(t *testing.
 // Once the build was reached, even though it failed, a stdout write failure points at
 // --from --json, not at the snapshot's manifest, and does so under --json too.
 func Test_run_points_at_from_json_when_stdout_fails_on_a_failed_validation(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		flags []string
@@ -370,14 +377,15 @@ func Test_run_points_at_from_json_when_stdout_fails_on_a_failed_validation(t *te
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			b := v9fixture.NewBuilder()
 			acctPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 			reconcileAccount(b, acctPK, time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), "100.00", "100.01")
 			bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 			writeErr := errNoSpace
 
-			exitCode, stderr := runWithFailingStdout(append([]string{"sync", "--quicken", bundle.Dir}, c.flags...), writeErr)
+			exitCode, stderr := runWithFailingStdout(home, append([]string{"sync", "--quicken", bundle.Dir}, c.flags...), writeErr)
 
 			assert.Equal(t, 1, exitCode)
 			snapshotPath := onlyFileWithSuffix(t, snapshotsDirUnder(home), ".sqlite")
@@ -392,7 +400,8 @@ func Test_run_points_at_from_json_when_stdout_fails_on_a_failed_validation(t *te
 // Two never-reconciled accounts with opposite closed/active flags, so a
 // hardcoded closed:false or active:true in the renderer cannot pass.
 func Test_run_lists_never_reconciled_accounts_in_json_and_succeeds(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	closedPK := b.Account(v9fixture.AccountRow{Name: "Zulu Card", Type: "CREDITCARD", Currency: "CAD", Closed: true})
@@ -400,7 +409,7 @@ func Test_run_lists_never_reconciled_accounts_in_json_and_succeeds(t *testing.T)
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -419,10 +428,11 @@ func Test_run_lists_never_reconciled_accounts_in_json_and_succeeds(t *testing.T)
 // The reference count line and rows never change with the schema outcome:
 // only the Schema line and its rows differ.
 func Test_run_reports_a_schema_mismatch(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.MissingSchemaBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 1, exitCode)
 	art := readSyncArtifacts(t, home)
@@ -459,10 +469,11 @@ func Test_run_reports_a_schema_mismatch(t *testing.T) {
 }
 
 func Test_run_reports_extra_schema_only_as_a_warning(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.ExtraSchemaBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	art := readSyncArtifacts(t, home)
@@ -501,10 +512,11 @@ func Test_run_reports_extra_schema_only_as_a_warning(t *testing.T) {
 }
 
 func Test_run_reports_a_schema_mismatch_as_json(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.MissingSchemaBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 1, exitCode)
 	manifest := readManifestFields(t, home)
@@ -534,7 +546,7 @@ func Test_run_reports_a_schema_mismatch_as_json(t *testing.T) {
 func syncMissingSchemaSnapshot(t *testing.T, home string) (string, *bytes.Buffer) {
 	t.Helper()
 	bundle := v9fixture.MissingSchemaBundle(t, filepath.Join(home, "Documents"))
-	exitCode, stdout, _ := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 	require.Equal(t, 1, exitCode)
 	return snapshotID(onlyFileWithSuffix(t, snapshotsDirUnder(home), ".sqlite")), stdout
 }
@@ -542,10 +554,11 @@ func syncMissingSchemaSnapshot(t *testing.T, home string) (string, *bytes.Buffer
 // --from re-checks the same snapshot file against the same embedded
 // reference MissingSchemaBundle already mismatches, independent of Quicken.
 func Test_run_reports_a_schema_mismatch_with_from(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, syncStdout := syncMissingSchemaSnapshot(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", id})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", id})
 
 	require.Equal(t, 1, exitCode)
 	assert.Equal(t, syncStdout.String(), stdout.String())
@@ -557,10 +570,11 @@ func Test_run_reports_a_schema_mismatch_with_from(t *testing.T) {
 }
 
 func Test_run_reports_a_schema_mismatch_with_from_as_json(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, _ := syncMissingSchemaSnapshot(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", id, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", id, "--json"})
 
 	require.Equal(t, 1, exitCode)
 	parsed := mustJSONFields(t, stdout.Bytes())
@@ -582,11 +596,12 @@ func Test_run_reports_a_schema_mismatch_with_from_as_json(t *testing.T) {
 // On the mismatch path no build is reached, so a stdout write failure still
 // names the manifest already on disk, not --from --json.
 func Test_run_keeps_the_snapshot_message_when_writing_stdout_fails_on_a_schema_mismatch(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.MissingSchemaBundle(t, filepath.Join(home, "Documents"))
 	writeErr := errNoSpace
 
-	exitCode, stderr := runWithFailingStdout([]string{"sync", "--quicken", bundle.Dir}, writeErr)
+	exitCode, stderr := runWithFailingStdout(home, []string{"sync", "--quicken", bundle.Dir}, writeErr)
 
 	assert.Equal(t, 1, exitCode)
 	art := readSyncArtifacts(t, home)
@@ -599,7 +614,8 @@ func Test_run_keeps_the_snapshot_message_when_writing_stdout_fails_on_a_schema_m
 // Chequing's stale and deleted-newer statements, and its non-reconciled
 // transaction, must all be ignored for its balance to match.
 func Test_run_checks_balances_and_split_sums_before_swapping_the_store_in(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -628,7 +644,7 @@ func Test_run_checks_balances_and_split_sums_before_swapping_the_store_in(t *tes
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 	writeConfig(t, home, fmt.Sprintf("[accounts]\nnon-registered = [\"acct-%d\"]\n", brokeragePK))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	require.Empty(t, stderr.String())
@@ -672,7 +688,8 @@ func mismatchRow(labelWidth, quarryWidth, quickenWidth, diffWidth int, label, da
 // A mismatch on a first run (no previous store) keeps the snapshot and
 // leaves no store, with the full failed-validation block on stdout.
 func Test_run_refuses_a_balance_mismatch_and_leaves_no_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	acctPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -682,7 +699,7 @@ func Test_run_refuses_a_balance_mismatch_and_leaves_no_store(t *testing.T) {
 	reconcileAccount(b, matchingPK, day, "10.00", "10.00")
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 
@@ -715,7 +732,8 @@ func Test_run_refuses_a_balance_mismatch_and_leaves_no_store(t *testing.T) {
 // A failing sync leaves an existing store byte-identical; the failed-validation block
 // lists every mismatched balance in account-name then source-id order.
 func Test_run_leaves_the_previous_store_byte_identical_after_a_failing_sync(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	storePath := storePathUnder(home)
 	require.NoError(t, os.MkdirAll(storeDirUnder(home), 0o700))
@@ -733,7 +751,7 @@ func Test_run_leaves_the_previous_store_byte_identical_after_a_failing_sync(t *t
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 
@@ -775,7 +793,8 @@ func Test_run_leaves_the_previous_store_byte_identical_after_a_failing_sync(t *t
 // A transaction whose splits don't sum to its amount lists in the
 // failed-validation block; no payee falls back to "(no payee)".
 func Test_run_lists_mismatched_splits_in_the_failed_validation_stdout_block(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	acctPK := b.Account(v9fixture.AccountRow{Name: "Visa Infinite", Type: "CREDITCARD", Currency: "CAD", Active: true})
@@ -788,7 +807,7 @@ func Test_run_lists_mismatched_splits_in_the_failed_validation_stdout_block(t *t
 
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 
@@ -818,12 +837,13 @@ func Test_run_lists_mismatched_splits_in_the_failed_validation_stdout_block(t *t
 // The bundle itself is valid; its data file is present but not a SQLite
 // database at all, so this exercises srv.Sync's error path, not path resolution.
 func Test_run_refuses_an_encrypted_bundle(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundleDir := filepath.Join(home, "Documents", "Home.quicken")
 	require.NoError(t, os.MkdirAll(bundleDir, 0o700))
 	require.NoError(t, os.WriteFile(filepath.Join(bundleDir, "data"), []byte("not a database"), 0o600))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundleDir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundleDir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -836,12 +856,13 @@ func Test_run_refuses_an_encrypted_bundle(t *testing.T) {
 // A WAL-formatted bundle with no live -wal file must be refused before Sync
 // opens it — that open alone would create -wal/-shm this test checks for.
 func Test_run_refuses_a_bundle_that_is_not_open_in_quicken(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.ClosedWALBundle(t, filepath.Join(home, "Documents"))
 	before, err := os.ReadDir(bundle.Dir)
 	require.NoError(t, err)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -867,17 +888,18 @@ func entryNames(entries []os.DirEntry) []string {
 // of its permission bits, so the snapshots directory must exist before the
 // chmod, or the failure this test wants would never surface.
 func Test_run_refuses_a_snapshots_directory_that_is_not_writable(t *testing.T) {
+	t.Parallel()
 	if os.Geteuid() == 0 {
 		t.Skip("root ignores file permissions")
 	}
-	home := newHome(t)
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	snapshotsDir := snapshotsDirUnder(home)
 	require.NoError(t, os.MkdirAll(snapshotsDir, 0o700))
 	t.Cleanup(func() { _ = os.Chmod(snapshotsDir, 0o700) })
 	require.NoError(t, os.Chmod(snapshotsDir, 0o500))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -892,6 +914,7 @@ func Test_run_refuses_a_snapshots_directory_that_is_not_writable(t *testing.T) {
 // The snapshots directory is left behind, empty, in every case: Prepare
 // already ran before the content check can fail.
 func Test_run_refuses_a_bundle_whose_snapshot_content_is_rejected(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		buildBundle func(t *testing.T, home string) string
@@ -946,10 +969,11 @@ func Test_run_refuses_a_bundle_whose_snapshot_content_is_rejected(t *testing.T) 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundleDir := c.buildBundle(t, home)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundleDir})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundleDir})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())

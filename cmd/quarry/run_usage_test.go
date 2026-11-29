@@ -15,9 +15,10 @@ import (
 )
 
 func Test_run_sync_help_names_both_documents_folders(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--help"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--help"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -32,11 +33,12 @@ func Test_run_sync_help_names_both_documents_folders(t *testing.T) {
 }
 
 func Test_run_prints_the_sync_help(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	var rootStdout, rootStderr, syncStdout, syncStderr bytes.Buffer
 
-	rootExit := run(context.Background(), []string{"--help"}, &rootStdout, &rootStderr)
-	syncExit := run(context.Background(), []string{"sync", "--help"}, &syncStdout, &syncStderr)
+	rootExit := runIn(context.Background(), home, []string{"--help"}, &rootStdout, &rootStderr)
+	syncExit := runIn(context.Background(), home, []string{"sync", "--help"}, &syncStdout, &syncStderr)
 
 	require.Equal(t, 0, rootExit)
 	require.Equal(t, 0, syncExit)
@@ -71,6 +73,7 @@ func Test_run_prints_the_sync_help(t *testing.T) {
 }
 
 func Test_run_help_says_only_one_writer_runs_at_a_time(t *testing.T) {
+	t.Parallel()
 	const oneWriter = "Only one quarry sync or quarry snapshots prune runs at a time; while one\n" +
 		"is running, another stops at once and changes nothing."
 	cases := []struct {
@@ -96,9 +99,10 @@ func Test_run_help_says_only_one_writer_runs_at_a_time(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			require.Equal(t, 0, exitCode)
 			assert.Empty(t, stderr.String())
@@ -108,6 +112,7 @@ func Test_run_help_says_only_one_writer_runs_at_a_time(t *testing.T) {
 }
 
 func Test_run_refuses_from_with_quicken_or_without_a_value(t *testing.T) {
+	t.Parallel()
 	const u3 = "quarry: --from and --quicken cannot be used together; --from rebuilds from a snapshot without reading Quicken\n"
 	const u4 = "quarry: flag needs an argument: --from; Run 'quarry sync --help' for usage.\n"
 	cases := []struct {
@@ -125,10 +130,11 @@ func Test_run_refuses_from_with_quicken_or_without_a_value(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -139,6 +145,7 @@ func Test_run_refuses_from_with_quicken_or_without_a_value(t *testing.T) {
 }
 
 func Test_run_refuses_an_empty_or_whitespace_quicken_flag_as_a_usage_error_even_with_a_bundle_in_documents(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -149,10 +156,11 @@ func Test_run_refuses_an_empty_or_whitespace_quicken_flag_as_a_usage_error_even_
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -163,6 +171,7 @@ func Test_run_refuses_an_empty_or_whitespace_quicken_flag_as_a_usage_error_even_
 }
 
 func Test_run_rejects_usage_errors(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -237,9 +246,10 @@ func Test_run_rejects_usage_errors(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			require.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -250,6 +260,7 @@ func Test_run_rejects_usage_errors(t *testing.T) {
 }
 
 func Test_run_read_flag_usage_errors_point_at_the_commands_help(t *testing.T) {
+	t.Parallel()
 	type usageCase struct {
 		name       string
 		args       []string
@@ -275,9 +286,10 @@ func Test_run_read_flag_usage_errors_point_at_the_commands_help(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -287,6 +299,7 @@ func Test_run_read_flag_usage_errors_point_at_the_commands_help(t *testing.T) {
 }
 
 func Test_run_usage_hint_names_the_matched_command(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -337,9 +350,10 @@ func Test_run_usage_hint_names_the_matched_command(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -351,9 +365,10 @@ func Test_run_usage_hint_names_the_matched_command(t *testing.T) {
 // Home resolution happens only inside sync's RunE, on a valid sync
 // invocation with HOME unset.
 func Test_run_reports_exit_1_when_home_directory_cannot_be_resolved(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -362,7 +377,8 @@ func Test_run_reports_exit_1_when_home_directory_cannot_be_resolved(t *testing.T
 }
 
 func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
 	for _, c := range []struct {
 		name string
@@ -374,7 +390,8 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 		{name: "mcp help", args: []string{"mcp", "--help"}},
 	} {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 0, exitCode)
 			assert.NotEmpty(t, stdout.String())
@@ -383,9 +400,10 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 	}
 
 	t.Run("claude install help", func(t *testing.T) {
+		t.Parallel()
 		var stdout, stderr bytes.Buffer
 
-		exitCode := run(context.Background(), []string{"claude", "install", "--help"}, &stdout, &stderr)
+		exitCode := runIn(context.Background(), home, []string{"claude", "install", "--help"}, &stdout, &stderr)
 
 		assert.Equal(t, 0, exitCode)
 		assert.NotEmpty(t, stdout.String())
@@ -393,9 +411,10 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 	})
 
 	t.Run("claude uninstall help", func(t *testing.T) {
+		t.Parallel()
 		var stdout, stderr bytes.Buffer
 
-		exitCode := run(context.Background(), []string{"claude", "uninstall", "--help"}, &stdout, &stderr)
+		exitCode := runIn(context.Background(), home, []string{"claude", "uninstall", "--help"}, &stdout, &stderr)
 
 		assert.Equal(t, 0, exitCode)
 		assert.NotEmpty(t, stdout.String())
@@ -403,7 +422,8 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 	})
 
 	t.Run("unknown command is still a usage error, not the home-directory refusal", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"frob"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"frob"})
 
 		assert.Equal(t, 2, exitCode)
 		assert.Empty(t, stdout.String())
@@ -424,7 +444,8 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 	}
 	for _, c := range usageErrors {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runCaptureWithStdin(c.args, c.stdin)
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureWithStdin(home, c.args, c.stdin)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -436,11 +457,12 @@ func Test_run_help_and_usage_errors_do_not_need_home(t *testing.T) {
 const sqlNeedsAQuery = "quarry: sql needs a query; pass it as one quoted argument, or - to read it from stdin\n"
 
 func Test_run_reports_exit_1_when_the_context_is_already_cancelled(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exitCode, stdout, stderr := runCapture(ctx, []string{"sync", "--quicken", filepath.Join(home, "Any.quicken")})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"sync", "--quicken", filepath.Join(home, "Any.quicken")})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -457,9 +479,9 @@ func Test_runProcess_returns_the_usage_exit_code_for_an_unknown_command(t *testi
 }
 
 // runCaptureWithStdin is runCapture with stdin as the command's standard input.
-func runCaptureWithStdin(args []string, stdin string) (int, *bytes.Buffer, *bytes.Buffer) {
+func runCaptureWithStdin(home string, args []string, stdin string) (int, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.Stdin = strings.NewReader(stdin)
 	return runWith(context.Background(), args, env), &stdout, &stderr
 }
@@ -472,12 +494,13 @@ const (
 )
 
 func Test_run_read_commands_reject_bad_usage(t *testing.T) {
+	t.Parallel()
 	const (
 		u6 = "quarry: sql takes one query; quote it as one argument\n"
 		u7 = "quarry: --limit must be 0 or more; 0 prints every row\n"
 		u9 = "quarry: unknown flag: -- note; Run 'quarry sql --help' for usage.\n"
 	)
-	home := newHome(t)
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	cases := []struct {
 		name       string
@@ -529,7 +552,8 @@ func Test_run_read_commands_reject_bad_usage(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, stdout, stderr := runCaptureWithStdin(c.args, c.stdin)
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureWithStdin(home, c.args, c.stdin)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -539,11 +563,13 @@ func Test_run_read_commands_reject_bad_usage(t *testing.T) {
 }
 
 func Test_run_read_commands_refuse_a_bad_currency_flag(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"spend", "cashflow", "recurring", "anomalies", "accounts", "holdings", "networth", "summary"} {
 		t.Run(command, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{command, "--currency", "EUR"})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{command, "--currency", "EUR"})
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -553,9 +579,10 @@ func Test_run_read_commands_refuse_a_bad_currency_flag(t *testing.T) {
 }
 
 func Test_run_sql_refuses_a_multi_line_query_that_starts_with_a_dash_as_an_unknown_flag(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runCaptureWithStdin([]string{"sql", "-- monthly totals\nSELECT 1"}, "")
+	exitCode, stdout, stderr := runCaptureWithStdin(home, []string{"sql", "-- monthly totals\nSELECT 1"}, "")
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout.String())
@@ -563,9 +590,10 @@ func Test_run_sql_refuses_a_multi_line_query_that_starts_with_a_dash_as_an_unkno
 }
 
 func Test_run_findings_rejects_a_bad_status_before_looking_for_a_store(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--status", "closed"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--status", "closed"})
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout.String())
@@ -573,10 +601,11 @@ func Test_run_findings_rejects_a_bad_status_before_looking_for_a_store(t *testin
 }
 
 func Test_run_spend_refuses_a_bad_currency_flag_before_reading_a_bad_config(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "reporting.currency = \"EUR\"\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"spend", "--currency", "EUR"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"spend", "--currency", "EUR"})
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout.String())

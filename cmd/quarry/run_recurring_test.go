@@ -67,10 +67,11 @@ func groceryCharge(payee string, day time.Time, cents int64) chargeTxn {
 }
 
 func Test_run_recurring_lists_a_monthly_subscription_with_its_yearly_cost(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, monthlyCharges("acct-cad", "Netflix.com", 2099)...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -81,6 +82,7 @@ func Test_run_recurring_lists_a_monthly_subscription_with_its_yearly_cost(t *tes
 }
 
 func Test_run_recurring_detects_weekly_quarterly_and_yearly_series(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		gapDays int
@@ -99,11 +101,12 @@ func Test_run_recurring_detects_weekly_quarterly_and_yearly_series(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			charges := spacedCharges("Gym", lastCharge, c.gapDays, c.count, c.cents)
 			replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000"})
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000"})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -116,7 +119,8 @@ func Test_run_recurring_detects_weekly_quarterly_and_yearly_series(t *testing.T)
 }
 
 func Test_run_recurring_counts_a_split_charge_once_and_leaves_a_refund_out(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := []chargeTxn{
 		groceryCharge("Gym", day(2026, time.April, 10), 2099),
 		groceryCharge("Gym", day(2026, time.May, 10), 2099),
@@ -134,7 +138,7 @@ func Test_run_recurring_counts_a_split_charge_once_and_leaves_a_refund_out(t *te
 	}
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -165,12 +169,13 @@ func monthlyCharges(account, payee string, cents int64) []chargeTxn {
 }
 
 func Test_run_recurring_lists_only_the_series_charged_in_the_named_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	visa := store.Account{ID: "acct-visa", SourceID: 2, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true}
 	charges := append(monthlyCharges("acct-visa", "Netflix.com", 2099), monthlyCharges("acct-cad", "Gym", 4000)...)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), visa}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000", "--account", "Visa"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000", "--account", "Visa"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -181,7 +186,8 @@ func Test_run_recurring_lists_only_the_series_charged_in_the_named_account(t *te
 }
 
 func Test_run_recurring_lists_an_ended_series_charged_in_a_closed_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	oldCard := store.Account{ID: "acct-old", SourceID: 2, Name: "Old Card", Type: "credit_card", Currency: "CAD", Closed: true}
 	var charges []chargeTxn
 	for month := time.July; len(charges) < 12; month++ {
@@ -191,7 +197,7 @@ func Test_run_recurring_lists_an_ended_series_charged_in_a_closed_account(t *tes
 	}
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), oldCard}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000", "--account", "Old Card"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000", "--account", "Old Card"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -201,12 +207,13 @@ func Test_run_recurring_lists_an_ended_series_charged_in_a_closed_account(t *tes
 }
 
 func Test_run_recurring_says_when_no_series_runs_in_the_period(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		groceryCharge("Bakery", day(2003, 1, 4), 1000),
 		groceryCharge("Bakery", day(2025, 12, 31), 500)))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, recurringTable("Recurring charges 2026-01-01 to 2026-09-29 in all accounts, amounts in CAD"), stdout.String())
@@ -241,6 +248,7 @@ func warningLines(warnings []string) string {
 }
 
 func Test_run_recurring_prints_each_empty_period_warning_on_stderr_and_in_the_json(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		args        []string
@@ -281,10 +289,11 @@ func Test_run_recurring_prints_each_empty_period_warning_on_stderr_and_in_the_js
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, chargeRows(emptyWindowAccounts(), c.charges...))
 
-			text, jsonRun := runSpendTextAndJSON("recurring", c.args...)
+			text, jsonRun := runSpendTextAndJSON(home, "recurring", c.args...)
 
 			require.Equal(t, 0, text.exitCode, text.stderr)
 			require.Equal(t, 0, jsonRun.exitCode, jsonRun.stderr)
@@ -302,10 +311,11 @@ func Test_run_recurring_prints_each_empty_period_warning_on_stderr_and_in_the_js
 }
 
 func Test_run_recurring_lists_nothing_for_a_future_period_that_until_allows(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, bakeryHistory()...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2030", "--until", "2031"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2030", "--until", "2031"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Recurring charges 2030-01-01 to 2031-12-31 in all accounts, amounts in CAD\n\n"+recurringHeaderOnly, stdout.String())
@@ -313,11 +323,11 @@ func Test_run_recurring_lists_nothing_for_a_future_period_that_until_allows(t *t
 		"the store's transactions run 2003-01-04 to 2025-12-31\n", stderr.String())
 }
 
-// recurringFXStore holds, under a fresh HOME, a steady USD Netflix and a Gym in CAD and in USD (12.00 to 15.00),
+// recurringFXStore holds, under a fresh home, a steady USD Netflix and a Gym in CAD and in USD (12.00 to 15.00),
 // with rates 1.30, 1.40 from June and, after the last charge, 1.50.
-func recurringFXStore(t *testing.T) {
+func recurringFXStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	usdNetflix := inUSD(monthlySeries("Netflix.com", 2026, time.February, slices.Repeat([]int64{1000}, 8)...))
 	cadGym := monthlySeries("Gym", 2026, time.February, slices.Repeat([]int64{2000}, 8)...)
 	usdGym := inUSD(monthlySeries("Gym", 2026, time.February, slices.Concat(slices.Repeat([]int64{1200}, 4), slices.Repeat([]int64{1500}, 4))...))
@@ -328,13 +338,16 @@ func recurringFXStore(t *testing.T) {
 		store.Rate{Date: day(2026, time.June, 1), USDCAD: money.Rate(1_400_000), Series: "FXUSDCAD"},
 		store.Rate{Date: day(2026, time.September, 20), USDCAD: money.Rate(1_500_000), Series: "FXUSDCAD"},
 	)
+	return home
 }
 
 func Test_run_recurring_detects_in_native_currency_and_converts_at_the_latest_charges_rate(t *testing.T) {
-	recurringFXStore(t)
+	t.Parallel()
+	home := recurringFXStore(t)
 
 	t.Run("text lists converted amounts and finds no price change in a steady USD price", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -347,7 +360,8 @@ func Test_run_recurring_detects_in_native_currency_and_converts_at_the_latest_ch
 	})
 
 	t.Run("json carries the native currency and amounts beside the converted ones", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000", "--json"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000", "--json"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, recurringJSONDoc{
@@ -394,10 +408,10 @@ func monthlyFXSeries(s recurringSeriesJSON) recurringSeriesJSON {
 }
 
 // runRecurring runs quarry recurring from 2000 with args and returns stdout and stderr; it must exit 0.
-func runRecurring(t *testing.T, args ...string) (string, string) {
+func runRecurring(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"recurring", "--since", "2000"}, args...))
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"recurring", "--since", "2000"}, args...))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
@@ -409,10 +423,12 @@ func monthlyRow(payee, currency, amount, perYear, priceChanges string) []string 
 }
 
 func Test_run_recurring_in_usd_lists_each_series_beside_its_native_currency(t *testing.T) {
-	recurringFXStore(t)
+	t.Parallel()
+	home := recurringFXStore(t)
 
 	t.Run("text puts the series' own currency in the cell and keeps price changes native", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--currency", "USD")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--currency", "USD")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in USD",
@@ -424,7 +440,8 @@ func Test_run_recurring_in_usd_lists_each_series_beside_its_native_currency(t *t
 	})
 
 	t.Run("json lists the USD series with currency equal to native_currency", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--currency", "USD", "--json")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--currency", "USD", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -438,13 +455,14 @@ func Test_run_recurring_in_usd_lists_each_series_beside_its_native_currency(t *t
 }
 
 func Test_run_recurring_prefixes_a_price_change_with_the_native_code_when_the_row_is_converted(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	cadHydro := monthlySeries("Hydro", 2026, time.February, slices.Concat(slices.Repeat([]int64{999}, 4), slices.Repeat([]int64{1299}, 4))...)
 	replaceStoreWithRates(t, home,
 		chargeRows([]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}, cadHydro...),
 		store.Rate{Date: day(2026, time.January, 2), USDCAD: money.Rate(1_300_000), Series: "FXUSDCAD"})
 
-	stdout, stderr := runRecurring(t, "--currency", "USD")
+	stdout, stderr := runRecurring(t, home, "--currency", "USD")
 
 	assert.Empty(t, stderr)
 	assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in USD",
@@ -454,10 +472,12 @@ func Test_run_recurring_prefixes_a_price_change_with_the_native_code_when_the_ro
 }
 
 func Test_run_recurring_native_on_a_store_with_rates_lists_every_series_as_it_was_charged(t *testing.T) {
-	recurringFXStore(t)
+	t.Parallel()
+	home := recurringFXStore(t)
 
 	t.Run("text has no amounts clause and one Total per currency", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--currency", "native")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--currency", "native")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts",
@@ -470,7 +490,8 @@ func Test_run_recurring_native_on_a_store_with_rates_lists_every_series_as_it_wa
 	})
 
 	t.Run("json repeats each row's own values as its native ones", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--currency", "native", "--json")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--currency", "native", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -493,10 +514,12 @@ func amountsOf(series []recurringSeriesJSON) [][]string {
 }
 
 func Test_run_recurring_narrows_to_one_usd_account_and_converts_it_to_cad(t *testing.T) {
-	recurringFXStore(t)
+	t.Parallel()
+	home := recurringFXStore(t)
 
 	t.Run("text", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--account", "US Chequing")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--account", "US Chequing")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in US Chequing, amounts in CAD",
@@ -507,7 +530,8 @@ func Test_run_recurring_narrows_to_one_usd_account_and_converts_it_to_cad(t *tes
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--account", "US Chequing", "--json")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--account", "US Chequing", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -518,7 +542,8 @@ func Test_run_recurring_narrows_to_one_usd_account_and_converts_it_to_cad(t *tes
 }
 
 func Test_run_recurring_converts_an_ended_series_in_a_closed_account_at_the_rate_of_its_latest_charge(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	closed := usdChequingAccount("acct-old", 2)
 	closed.Name, closed.Active = "Old USD", false
 	old := inUSD(monthlySeries("Old Sub", 2026, time.February, slices.Repeat([]int64{800}, 5)...))
@@ -530,7 +555,8 @@ func Test_run_recurring_converts_an_ended_series_in_a_closed_account_at_the_rate
 		store.Rate{Date: day(2026, time.June, 1), USDCAD: money.Rate(1_400_000), Series: "FXUSDCAD"})
 
 	t.Run("text has a blank Per year and no Total", func(t *testing.T) {
-		stdout, stderr := runRecurring(t)
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in CAD",
@@ -539,7 +565,8 @@ func Test_run_recurring_converts_an_ended_series_in_a_closed_account_at_the_rate
 	})
 
 	t.Run("json has a null per_year, no totals and the first amount at the first charge's rate", func(t *testing.T) {
-		stdout, stderr := runRecurring(t, "--json")
+		t.Parallel()
+		stdout, stderr := runRecurring(t, home, "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -552,6 +579,7 @@ func Test_run_recurring_converts_an_ended_series_in_a_closed_account_at_the_rate
 }
 
 func Test_run_recurring_lists_a_series_charged_before_the_first_rate_in_its_own_currency_with_a_warning(t *testing.T) {
+	t.Parallel()
 	usdGym := inUSD(monthlySeries("Gym", 2026, time.February, slices.Repeat([]int64{1200}, 8)...))
 	cadRent := monthlySeries("Rent", 2026, time.February, slices.Repeat([]int64{5000}, 8)...)
 	cadPhone := monthlySeries("Phone", 2026, time.February, slices.Repeat([]int64{3000}, 8)...)
@@ -597,21 +625,24 @@ func Test_run_recurring_lists_a_series_charged_before_the_first_rate_in_its_own_
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStoreWithRates(t, home,
 				chargeRows([]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}, c.charges...),
 				store.Rate{Date: day(2026, time.April, 1), USDCAD: money.Rate(1_300_000), Series: "FXUSDCAD"},
 				store.Rate{Date: day(2026, time.June, 1), USDCAD: money.Rate(1_400_000), Series: "FXUSDCAD"})
 
 			t.Run("text lists the rows plain in their own currency, a Total per currency and the series line", func(t *testing.T) {
-				stdout, stderr := runRecurring(t, c.args...)
+				t.Parallel()
+				stdout, stderr := runRecurring(t, home, c.args...)
 
 				assert.Equal(t, warningLines([]string{c.warning}), stderr)
 				assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in "+c.reporting, c.rows...), stdout)
 			})
 
 			t.Run("json echoes the warning and keeps each row's currency apart from the document's", func(t *testing.T) {
-				stdout, stderr := runRecurring(t, append(slices.Clone(c.args), "--json")...)
+				t.Parallel()
+				stdout, stderr := runRecurring(t, home, append(slices.Clone(c.args), "--json")...)
 
 				assert.Equal(t, warningLines([]string{c.warning}), stderr)
 				doc := decodeRecurringJSON(t, stdout)
@@ -624,16 +655,18 @@ func Test_run_recurring_lists_a_series_charged_before_the_first_rate_in_its_own_
 }
 
 func Test_run_recurring_on_a_store_without_rates_warns_only_when_a_usd_series_needs_converting(t *testing.T) {
+	t.Parallel()
 	const noRates = "the store has no exchange rates, so amounts are listed in each account's own currency; run quarry sync to fetch them"
-	home := newHome(t)
 	usdGym := inUSD(monthlySeries("Gym", 2026, time.February, slices.Repeat([]int64{1200}, 8)...))
 	cadRent := monthlySeries("Rent", 2026, time.February, slices.Repeat([]int64{5000}, 8)...)
 	accounts := []store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}
 
 	t.Run("an unrated USD series in CAD draws the no-rates line and stays USD", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, chargeRows(accounts, slices.Concat(usdGym, cadRent)...))
 
-		stdout, stderr := runRecurring(t)
+		stdout, stderr := runRecurring(t, home)
 
 		assert.Equal(t, warningLines([]string{noRates}), stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in CAD",
@@ -645,9 +678,11 @@ func Test_run_recurring_on_a_store_without_rates_warns_only_when_a_usd_series_ne
 	})
 
 	t.Run("json for an unrated USD series carries the line and the series' own values as native", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, chargeRows(accounts, slices.Concat(usdGym, cadRent)...))
 
-		stdout, stderr := runRecurring(t, "--json")
+		stdout, stderr := runRecurring(t, home, "--json")
 
 		assert.Equal(t, warningLines([]string{noRates}), stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -660,9 +695,11 @@ func Test_run_recurring_on_a_store_without_rates_warns_only_when_a_usd_series_ne
 	})
 
 	t.Run("all-CAD series in CAD are silent", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, chargeRows(accounts, cadRent...))
 
-		stdout, stderr := runRecurring(t)
+		stdout, stderr := runRecurring(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in CAD",
@@ -672,9 +709,11 @@ func Test_run_recurring_on_a_store_without_rates_warns_only_when_a_usd_series_ne
 	})
 
 	t.Run("json for all-CAD series in CAD has no warnings", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, chargeRows(accounts, cadRent...))
 
-		stdout, stderr := runRecurring(t, "--json")
+		stdout, stderr := runRecurring(t, home, "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeRecurringJSON(t, stdout)
@@ -683,16 +722,19 @@ func Test_run_recurring_on_a_store_without_rates_warns_only_when_a_usd_series_ne
 	})
 
 	t.Run("native is silent whatever the store holds", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, chargeRows(accounts, slices.Concat(usdGym, cadRent)...))
 
-		_, stderr := runRecurring(t, "--currency", "native")
+		_, stderr := runRecurring(t, home, "--currency", "native")
 
 		assert.Empty(t, stderr)
 	})
 }
 
 func Test_run_recurring_says_only_that_the_window_is_empty_on_an_unrated_usd_store_in_every_currency(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		inUSD(monthlySeries("Gym", 2026, time.February, slices.Repeat([]int64{1200}, 8)...))...))
 	cases := []struct{ name, flag, wantCaption string }{
@@ -703,9 +745,10 @@ func Test_run_recurring_says_only_that_the_window_is_empty_on_an_unrated_usd_sto
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			const emptyLine = "no recurring charges from 2030-01-01 to 2031-12-31; the store's transactions run 2026-02-12 to 2026-09-12"
 
-			text, jsonRun := runSpendTextAndJSON("recurring", "--since", "2030", "--until", "2031", "--currency", c.flag)
+			text, jsonRun := runSpendTextAndJSON(home, "recurring", "--since", "2030", "--until", "2031", "--currency", c.flag)
 
 			require.Equal(t, 0, text.exitCode, text.stderr)
 			require.Equal(t, 0, jsonRun.exitCode, jsonRun.stderr)
@@ -806,11 +849,12 @@ func inUSD(charges []chargeTxn) []chargeTxn {
 }
 
 func Test_run_recurring_json_returns_the_series_document(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := monthlySeries("Netflix.com", 2026, time.February, slices.Concat(slices.Repeat([]int64{999}, 4), slices.Repeat([]int64{1199}, 4))...)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000", "--json"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -845,7 +889,8 @@ func Test_run_recurring_json_returns_the_series_document(t *testing.T) {
 }
 
 func Test_run_recurring_merges_payees_differing_in_store_numbers_and_splits_currencies(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := slices.Concat(
 		monthlySeries("NETFLIX.COM 1234", 2026, time.April, 1500, 1500, 1500),
 		monthlySeries("Netflix.com", 2026, time.July, 1500, 1500, 1500),
@@ -854,7 +899,7 @@ func Test_run_recurring_merges_payees_differing_in_store_numbers_and_splits_curr
 	accounts := []store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}
 	replaceStore(t, home, chargeRows(accounts, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000", "--json"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	doc := decodeRecurringJSON(t, stdout.String())
@@ -874,14 +919,15 @@ func Test_run_recurring_merges_payees_differing_in_store_numbers_and_splits_curr
 }
 
 func Test_run_recurring_json_marks_new_only_for_a_series_first_charged_inside_the_window(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := slices.Concat(
 		monthlySeries("Netflix.com", 2026, time.February, slices.Repeat([]int64{1199}, 8)...),
 		monthlySeries("Spotify", 2026, time.July, slices.Repeat([]int64{1099}, 3)...),
 	)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2026-05-01", "--json"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2026-05-01", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	isNew := map[string]bool{}
@@ -892,12 +938,13 @@ func Test_run_recurring_json_marks_new_only_for_a_series_first_charged_inside_th
 }
 
 func Test_run_recurring_lists_price_changes_both_ways_from_first_to_latest(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	cents := slices.Concat(slices.Repeat([]int64{999}, 8), slices.Repeat([]int64{1199}, 8), slices.Repeat([]int64{1099}, 8))
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		monthlySeries("Netflix.com", 2024, time.October, cents...)...))
 
-	text, jsonRun := runSpendTextAndJSON("recurring", "--since", "2000")
+	text, jsonRun := runSpendTextAndJSON(home, "recurring", "--since", "2000")
 
 	require.Equal(t, 0, text.exitCode, text.stderr)
 	require.Equal(t, 0, jsonRun.exitCode, jsonRun.stderr)
@@ -914,11 +961,12 @@ func Test_run_recurring_lists_price_changes_both_ways_from_first_to_latest(t *te
 }
 
 func Test_run_recurring_leaves_out_a_bill_whose_amount_changes_most_months(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		monthlySeries("Hydro", 2026, time.February, 1000, 1200, 1000, 1200, 1000, 1200, 1000, 1200)...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring", "--since", "2000"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring", "--since", "2000"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: no recurring charges from 2000-01-01 to 2026-09-29; "+
@@ -933,6 +981,7 @@ func noStoreLine(t *testing.T, home string) string {
 }
 
 func Test_run_recurring_refuses_usage_and_account_problems(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		args     []string
@@ -968,10 +1017,11 @@ func Test_run_recurring_refuses_usage_and_account_problems(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, chargeRows(c.accounts))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, c.wantExit, exitCode)
 			assert.Empty(t, stdout.String())
@@ -981,24 +1031,27 @@ func Test_run_recurring_refuses_usage_and_account_problems(t *testing.T) {
 }
 
 func Test_run_recurring_refuses_when_there_is_no_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
 	assert.Equal(t, noStoreLine(t, home), stderr.String())
 }
 
-// HOME holds no store: exit 2 (not the missing-store 1) shows each check runs first.
+// The home holds no store: exit 2 (not the missing-store 1) shows each check runs first.
 func Test_run_recurring_rejects_a_period_it_cannot_use(t *testing.T) {
+	t.Parallel()
 	cases := periodRefusals("recurring")
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -1020,13 +1073,13 @@ type quietCase struct {
 // quietSeriesOutput runs quarry recurring over the series c describes and returns stdout, then the series' first and last dates.
 func quietSeriesOutput(t *testing.T, c quietCase) (string, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	lastCharge := day(2026, time.September, 29).AddDate(0, 0, -c.quietDays)
 	charges := spacedCharges("Gym", lastCharge, c.gapDays, c.count, 1000)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 	var out, stderr bytes.Buffer
 
-	exitCode := runWith(context.Background(), []string{"recurring", "--since", "2000"}, spendEnv(&out, &stderr))
+	exitCode := runWith(context.Background(), []string{"recurring", "--since", "2000"}, spendEnvIn(home, &out, &stderr))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -1034,6 +1087,7 @@ func quietSeriesOutput(t *testing.T, c quietCase) (string, string, string) {
 }
 
 func Test_run_recurring_keeps_a_series_active_on_the_last_day_of_its_cadences_quiet_period(t *testing.T) {
+	t.Parallel()
 	cases := []quietCase{
 		{name: "weekly after 14 days", every: "week", gapDays: 7, count: 4, quietDays: 14, perYear: "520.00"},
 		{name: "monthly after 45 days", every: "month", gapDays: 30, count: 3, quietDays: 45, perYear: "120.00"},
@@ -1043,6 +1097,7 @@ func Test_run_recurring_keeps_a_series_active_on_the_last_day_of_its_cadences_qu
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			stdout, first, last := quietSeriesOutput(t, c)
 
 			assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in CAD",
@@ -1054,6 +1109,7 @@ func Test_run_recurring_keeps_a_series_active_on_the_last_day_of_its_cadences_qu
 }
 
 func Test_run_recurring_marks_a_series_ended_one_day_past_its_cadences_quiet_period(t *testing.T) {
+	t.Parallel()
 	cases := []quietCase{
 		{name: "weekly after 15 days", every: "week", gapDays: 7, count: 4, quietDays: 15},
 		{name: "monthly after 46 days", every: "month", gapDays: 30, count: 3, quietDays: 46},
@@ -1063,6 +1119,7 @@ func Test_run_recurring_marks_a_series_ended_one_day_past_its_cadences_quiet_per
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			stdout, first, last := quietSeriesOutput(t, c)
 
 			assert.Equal(t, recurringTable("Recurring charges 2000-01-01 to 2026-09-29 in all accounts, amounts in CAD",
@@ -1073,7 +1130,8 @@ func Test_run_recurring_marks_a_series_ended_one_day_past_its_cadences_quiet_per
 }
 
 func Test_run_recurring_marks_a_series_first_charged_in_the_window_as_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	var charges []chargeTxn
 	for month := time.March; month <= time.September; month++ {
 		charges = append(charges, groceryCharge("Crave", day(2026, month, 2), 1500))
@@ -1084,7 +1142,7 @@ func Test_run_recurring_marks_a_series_first_charged_in_the_window_as_new(t *tes
 	}
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())

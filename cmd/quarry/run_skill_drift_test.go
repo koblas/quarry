@@ -99,20 +99,20 @@ func parseHelp(help string) ([]string, []string) {
 }
 
 // helpTree is the command tree as `quarry <path> --help` prints it.
-func helpTree(t *testing.T) helpNode {
+func helpTree(t *testing.T, home string) helpNode {
 	t.Helper()
-	return helpNodeAt(t, nil)
+	return helpNodeAt(t, home, nil)
 }
 
 // helpNodeAt is the help tree below the command at path.
-func helpNodeAt(t *testing.T, path []string) helpNode {
+func helpNodeAt(t *testing.T, home string, path []string) helpNode {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(t.Context(), append(slices.Clone(path), "--help"), &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(t.Context(), home, append(slices.Clone(path), "--help"), &stdout, &stderr), stderr.String())
 	flags, commands := parseHelp(stdout.String())
 	node := helpNode{flags: flags, children: map[string]helpNode{}}
 	for _, name := range commands {
-		node.children[name] = helpNodeAt(t, append(slices.Clone(path), name))
+		node.children[name] = helpNodeAt(t, home, append(slices.Clone(path), name))
 	}
 	return node
 }
@@ -274,11 +274,11 @@ func (s *commandScan) report(unit codeUnit, message string) {
 }
 
 // mcpToolNames is the name of every tool the MCP server lists.
-func mcpToolNames(t *testing.T) []string {
+func mcpToolNames(t *testing.T, home string) []string {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startMCP(ctx, t, func(*cli.Env) {})
+	peer := startMCPIn(ctx, t, home, func(*cli.Env) {})
 	listed, err := peer.session.ListTools(ctx, nil)
 	require.NoError(t, err)
 	require.NoError(t, peer.session.Close())
@@ -291,21 +291,27 @@ func mcpToolNames(t *testing.T) []string {
 }
 
 func Test_every_quarry_name_the_skill_uses_exists(t *testing.T) {
+	t.Parallel()
 	t.Run("quarry commands and flags", func(t *testing.T) {
-		check := commandMismatches(helpTree(t), skillDriftSources(t))
+		t.Parallel()
+		home := newTestHome(t)
+		check := commandMismatches(helpTree(t, home), skillDriftSources(t))
 
 		assert.Contains(t, check.resolved, "snapshots prune")
 		assert.Empty(t, check.mismatches)
 	})
 
 	t.Run("MCP tool names", func(t *testing.T) {
-		check := toolMismatches(t, skillDriftSources(t), mcpToolNames(t), helpTree(t))
+		t.Parallel()
+		home := newTestHome(t)
+		check := toolMismatches(t, skillDriftSources(t), mcpToolNames(t, home), helpTree(t, home))
 
 		assert.Contains(t, check.resolved, "sync_status")
 		assert.Empty(t, check.mismatches)
 	})
 
 	t.Run("tables and v_* views", func(t *testing.T) {
+		t.Parallel()
 		check := relationMismatches(skillDriftSources(t), storeRelations(t))
 
 		assert.Contains(t, check.resolved, "v_spending")
@@ -314,6 +320,7 @@ func Test_every_quarry_name_the_skill_uses_exists(t *testing.T) {
 }
 
 func Test_drift_help_parser_reads_only_flag_sections(t *testing.T) {
+	t.Parallel()
 	help := `A long text that mentions --limit and
   --csv at an indent.
 
@@ -340,7 +347,9 @@ Use "quarry x [command] --help" for more information.
 }
 
 func Test_drift_check_flags_crafted_command_text(t *testing.T) {
-	tree := helpTree(t)
+	t.Parallel()
+	home := newTestHome(t)
+	tree := helpTree(t, home)
 	cases := []struct {
 		name, text string
 		want       []string
@@ -366,6 +375,7 @@ func Test_drift_check_flags_crafted_command_text(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			check := commandMismatches(tree, []driftSource{{name: "crafted", text: c.text}})
 
 			assert.Equal(t, c.want, check.mismatches)
@@ -374,7 +384,9 @@ func Test_drift_check_flags_crafted_command_text(t *testing.T) {
 }
 
 func Test_drift_check_resolves_crafted_command_text(t *testing.T) {
-	tree := helpTree(t)
+	t.Parallel()
+	home := newTestHome(t)
+	tree := helpTree(t, home)
 	cases := []struct {
 		name, text string
 		want       []string
@@ -386,6 +398,7 @@ func Test_drift_check_resolves_crafted_command_text(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			check := commandMismatches(tree, []driftSource{{name: "crafted", text: c.text}})
 
 			assert.Equal(t, c.want, check.resolved)
@@ -557,6 +570,7 @@ func repoFileExists(rel string) bool {
 }
 
 func Test_skill_links_and_reference_paths_resolve(t *testing.T) {
+	t.Parallel()
 	check := linkMismatches(skillDriftSources(t), repoFileExists)
 
 	assert.Contains(t, check.resolved, "plugin/skills/quarry/references/schema.md")
@@ -565,6 +579,7 @@ func Test_skill_links_and_reference_paths_resolve(t *testing.T) {
 }
 
 func Test_drift_check_flags_crafted_name_text(t *testing.T) {
+	t.Parallel()
 	tree := helpNode{children: map[string]helpNode{"sync": {}}}
 	tools := []string{"sync_status", "query"}
 	relations := []string{"transactions", "v_spending"}
@@ -648,6 +663,7 @@ func Test_drift_check_flags_crafted_name_text(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, c.want, c.check().mismatches)
 		})
 	}
