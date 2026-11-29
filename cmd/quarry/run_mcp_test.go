@@ -33,9 +33,11 @@ import (
 const mcpTestServerVersion = "(devel)"
 
 func Test_run_mcp_lists_quarrys_tools_over_json_rpc(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startMCP(ctx, t, func(*cli.Env) {})
+	peer := startMCPIn(ctx, t, home, func(*cli.Env) {})
 	session := peer.session
 
 	listed, err := session.ListTools(ctx, nil)
@@ -67,11 +69,12 @@ func Test_run_mcp_lists_quarrys_tools_over_json_rpc(t *testing.T) {
 }
 
 func Test_run_mcp_initialize_reports_the_resolved_version(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = envFor(dirtyDevelInfo(), os.UserHomeDir, env.Stdout, env.Stderr).ServeMCP
+	peer := startMCPIn(ctx, t, home, func(env *cli.Env) {
+		env.ServeMCP = envFor(dirtyDevelInfo(), homeAt(home), env.Stdout, env.Stderr).ServeMCP
 	})
 
 	serverInfo := peer.session.InitializeResult().ServerInfo
@@ -82,10 +85,11 @@ func Test_run_mcp_initialize_reports_the_resolved_version(t *testing.T) {
 }
 
 func Test_newMCPServe_refuses_without_a_home_before_reporting_ready(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 	var ready bool
 
-	err := newMCPServe(nil, os.UserHomeDir)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
+	err := newMCPServe(nil, homeAt(home))(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
 
 	require.ErrorIs(t, err, errNoHome)
 	require.EqualError(t, err, "cannot find your home directory ($HOME is not set); set HOME, then run quarry mcp again")
@@ -93,10 +97,11 @@ func Test_newMCPServe_refuses_without_a_home_before_reporting_ready(t *testing.T
 }
 
 func Test_newMCPServe_reports_ready_once_it_is_serving(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+	t.Parallel()
+	home := t.TempDir()
 	var ready bool
 
-	err := newMCPServe(nil, os.UserHomeDir)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
+	err := newMCPServe(nil, homeAt(home))(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
 
 	require.NoError(t, err)
 	assert.True(t, ready)
@@ -109,6 +114,7 @@ func Test_defaultEnv_probes_stdin_for_a_terminal(t *testing.T) {
 }
 
 func Test_isTerminal_reports_dev_null_as_no_terminal(t *testing.T) {
+	t.Parallel()
 	devNull, err := os.Open(os.DevNull)
 	require.NoError(t, err)
 	t.Cleanup(func() { _ = devNull.Close() })
@@ -122,6 +128,7 @@ func Test_isTerminal_reports_dev_null_as_no_terminal(t *testing.T) {
 }
 
 func Test_newMCPServe_reports_the_build_infos_module_version(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		info *debug.BuildInfo
@@ -134,12 +141,13 @@ func Test_newMCPServe_reports_the_build_infos_module_version(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
 			serverStdin, toServer := io.Pipe()
 			serverStdout, fromServer := io.Pipe()
 			go func() {
-				_ = newMCPServe(c.info, os.UserHomeDir)(ctx, serverStdin, fromServer, io.Discard, func() {})
+				_ = newMCPServe(c.info, homeAt(newTestHome(t)))(ctx, serverStdin, fromServer, io.Discard, func() {})
 				_ = fromServer.Close()
 			}()
 
@@ -156,9 +164,11 @@ func Test_newMCPServe_reports_the_build_infos_module_version(t *testing.T) {
 const mcpTerminalHint = "quarry: mcp: this is an MCP server for Claude and other MCP clients; it reads JSON-RPC on stdin. Press Ctrl-D to stop.\n"
 
 func Test_run_mcp_at_a_terminal_prints_the_hint_and_keeps_serving(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startMCP(ctx, t, func(env *cli.Env) {
+	peer := startMCPIn(ctx, t, home, func(env *cli.Env) {
 		env.IsTerminal = func(io.Reader) bool { return true }
 	})
 
@@ -190,6 +200,7 @@ func (c *capturedStdout) Write(p []byte) (int, error) {
 }
 
 func Test_run_mcp_ends_with_the_ruled_exit_code(t *testing.T) {
+	t.Parallel()
 	const home = "/home/quarry-test"
 	cases := []struct {
 		name       string
@@ -247,10 +258,11 @@ func Test_run_mcp_ends_with_the_ruled_exit_code(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", c.home)
+			t.Parallel()
+			home := c.home
 			stdout := &capturedStdout{err: c.stdoutErr}
 			var stderr bytes.Buffer
-			env := testEnv(stdout, &stderr)
+			env := testEnvIn(home, stdout, &stderr)
 			env.Stdin = c.stdin(t)
 			env.IsTerminal = func(io.Reader) bool { return c.terminal }
 
@@ -323,16 +335,17 @@ func Test_quarry_mcp_exits_0_when_the_real_stdout_pipe_breaks(t *testing.T) {
 const cancelBound = 10 * time.Second
 
 func Test_run_mcp_cancelled_query_is_interrupted_quietly(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
 	queries := newQueryRecorder()
 	var requests, responses lockedBuffer
-	peer := startMCP(ctx, t, func(env *cli.Env) {
+	peer := startMCPIn(ctx, t, home, func(env *cli.Env) {
 		env.Stdin = io.TeeReader(env.Stdin, &requests)
 		env.Stdout = io.MultiWriter(env.Stdout, &responses)
-		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithReport(queries.factory(home)))
+		env.ServeMCP = newMCPServe(nil, homeAt(home), mcp.WithReport(queries.factory(home)))
 	})
 	slowCtx, cancelSlow := context.WithCancel(ctx)
 	defer cancelSlow()
@@ -420,14 +433,15 @@ const slowQuery = "SELECT sum(a.range * b.range) FROM range(1000000) a, range(10
 const mcpQueryTimeoutLine = "query stopped after 1 second; aggregate or filter it in SQL, then try again"
 
 func Test_run_mcp_query_stops_at_its_deadline(t *testing.T) {
+	t.Parallel()
 	const timeout = time.Second
-	home := newHome(t)
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
 	queries := newQueryRecorder()
-	peer := startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithTimeout(timeout), mcp.WithReport(queries.factory(home)))
+	peer := startMCPIn(ctx, t, home, func(env *cli.Env) {
+		env.ServeMCP = newMCPServe(nil, homeAt(home), mcp.WithTimeout(timeout), mcp.WithReport(queries.factory(home)))
 	})
 
 	started := time.Now()
@@ -529,11 +543,12 @@ func (s *recordedStore) Query(ctx context.Context, query string, maxRows int) (s
 	return result, err
 }
 
-func Test_run_mcp_every_tool_refuses_before_the_first_sync(t *testing.T) {
-	home := newHome(t)
+func Test_run_mcp_every_tool_refuses_before_the_first_sync(t *testing.T) { //nolint:tparallel // the subtests share one quarry mcp and read its stderr in turn
+	t.Parallel()
+	home := newTestHome(t)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startMCP(ctx, t, func(*cli.Env) {})
+	peer := startMCPIn(ctx, t, home, func(*cli.Env) {})
 	wantLine := "no store at " + abbreviated(t, storePathUnder(home), home) + " yet; run quarry sync to build it"
 	calls := []struct {
 		tool      string
@@ -586,6 +601,7 @@ func brokenStore(statements ...string) func(*testing.T, string) {
 }
 
 func Test_run_mcp_logs_only_the_withheld_line_for_a_store_read_fault(t *testing.T) {
+	t.Parallel()
 	const (
 		rebuild    = "; run quarry sync to rebuild it"
 		storeToken = "{store}"
@@ -697,12 +713,13 @@ func Test_run_mcp_logs_only_the_withheld_line_for_a_store_read_fault(t *testing.
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			c.damage(t, home)
 			at := abbreviated(t, storePathUnder(home), home)
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: c.tool, Arguments: c.arguments})
 			require.NoError(t, err)
@@ -976,10 +993,13 @@ const (
 )
 
 func Test_run_mcp_describes_every_tool(t *testing.T) {
+	t.Parallel()
 	t.Run("tools/list and instructions", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 		defer cancel()
-		peer := startMCP(ctx, t, func(*cli.Env) {})
+		peer := startMCPIn(ctx, t, home, func(*cli.Env) {})
 		session := peer.session
 
 		listed, err := session.ListTools(ctx, nil)
@@ -1014,9 +1034,11 @@ func Test_run_mcp_describes_every_tool(t *testing.T) {
 	})
 
 	t.Run("mcp --help", func(t *testing.T) {
+		t.Parallel()
+		home := newTestHome(t)
 		var stdout, stderr bytes.Buffer
 
-		code := runWith(t.Context(), []string{"mcp", "--help"}, testEnv(&stdout, &stderr))
+		code := runWith(t.Context(), []string{"mcp", "--help"}, testEnvIn(home, &stdout, &stderr))
 
 		assert.Equal(t, 0, code)
 		assert.Contains(t, stdout.String(), "SQL runs read-only, and every list a tool returns\nstops at 500 entries.")
@@ -1042,6 +1064,7 @@ const warningsMember = `,"warnings":`
 
 // toolDocumentRun is one CLI --json command and the tool call that must return its document.
 type toolDocumentRun struct {
+	seed      func(t *testing.T) string // builds the store under a home of its own, which both surfaces read
 	store     func(t *testing.T, home string)
 	config    string
 	cliArgs   []string
@@ -1052,6 +1075,7 @@ type toolDocumentRun struct {
 
 // toolDocuments are both surfaces' answers to one run: the compact document minus its warnings, and the warnings.
 type toolDocuments struct {
+	home                      string // the home both surfaces read
 	cliBody, toolBody         string
 	cliWarnings, toolWarnings []string
 }
@@ -1059,8 +1083,13 @@ type toolDocuments struct {
 // runBothSurfaces runs c's CLI command with --json and c's tool call over one store, the clock fixed at c.now.
 func runBothSurfaces(t *testing.T, c toolDocumentRun) toolDocuments {
 	t.Helper()
-	home := newHome(t)
-	c.store(t, home)
+	home := newTestHome(t)
+	if c.seed != nil {
+		home = c.seed(t)
+	}
+	if c.store != nil {
+		c.store(t, home)
+	}
 	if c.config != "" {
 		writeConfig(t, home, c.config)
 	}
@@ -1068,8 +1097,8 @@ func runBothSurfaces(t *testing.T, c toolDocumentRun) toolDocuments {
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, runWith(ctx, slices.Concat(c.cliArgs, []string{"--json"}), spendEnvAt(&stdout, &stderr, now)), stderr.String())
-	peer := startMCPAt(ctx, t, now)
+	require.Equal(t, 0, runWith(ctx, slices.Concat(c.cliArgs, []string{"--json"}), spendEnvAtIn(home, &stdout, &stderr, now)), stderr.String())
+	peer := startMCPAt(ctx, t, home, now)
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: c.tool, Arguments: c.arguments})
 	require.NoError(t, err)
 	require.NoError(t, peer.session.Close())
@@ -1079,20 +1108,20 @@ func runBothSurfaces(t *testing.T, c toolDocumentRun) toolDocuments {
 
 	cliBody, cliWarnings := splitWarnings(t, compactJSON(t, stdout.String()))
 	toolBody, toolWarnings := splitWarnings(t, textOf(result))
-	return toolDocuments{cliBody: cliBody, toolBody: toolBody, cliWarnings: cliWarnings, toolWarnings: toolWarnings}
+	return toolDocuments{home: home, cliBody: cliBody, toolBody: toolBody, cliWarnings: cliWarnings, toolWarnings: toolWarnings}
 }
 
-// startClockedMCP connects a client to quarry mcp over the HOME the test set, its clock fixed at toolClock.
-func startClockedMCP(ctx context.Context, t *testing.T) *mcpPeer {
+// startClockedMCP connects a client to quarry mcp over home, its clock fixed at toolClock.
+func startClockedMCP(ctx context.Context, t *testing.T, home string) *mcpPeer {
 	t.Helper()
-	return startMCPAt(ctx, t, toolClock)
+	return startMCPAt(ctx, t, home, toolClock)
 }
 
 // startMCPAt is startClockedMCP with the clock fixed at now.
-func startMCPAt(ctx context.Context, t *testing.T, now time.Time) *mcpPeer {
+func startMCPAt(ctx context.Context, t *testing.T, home string, now time.Time) *mcpPeer {
 	t.Helper()
-	return startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithClock(func() time.Time { return now }))
+	return startMCPIn(ctx, t, home, func(env *cli.Env) {
+		env.ServeMCP = newMCPServe(nil, homeAt(home), mcp.WithClock(func() time.Time { return now }))
 	})
 }
 
@@ -1148,7 +1177,8 @@ func refuseAccountKeepingItsNameOffStderr(t *testing.T, tool, logPrefix string) 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, spendRows([]store.Account{
 				chequingAccount("acct-chq", 1),
 				{ID: "acct-977", SourceID: 2, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true},
@@ -1156,7 +1186,7 @@ func refuseAccountKeepingItsNameOffStderr(t *testing.T, tool, logPrefix string) 
 			}))
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{
 				Name: tool, Arguments: map[string]any{"accounts": []string{c.arg}},
@@ -1176,6 +1206,7 @@ func refuseAccountKeepingItsNameOffStderr(t *testing.T, tool, logPrefix string) 
 }
 
 func Test_run_mcp_tools_refuse_an_account_without_its_name_on_stderr(t *testing.T) {
+	t.Parallel()
 	cases := []struct{ tool, logPrefix string }{
 		{"anomalies", anomaliesLogPrefix},
 		{"recurring_charges", recurringChargesLogPrefix},
@@ -1186,6 +1217,7 @@ func Test_run_mcp_tools_refuse_an_account_without_its_name_on_stderr(t *testing.
 
 	for _, c := range cases {
 		t.Run(c.tool, func(t *testing.T) {
+			t.Parallel()
 			refuseAccountKeepingItsNameOffStderr(t, c.tool, c.logPrefix)
 		})
 	}

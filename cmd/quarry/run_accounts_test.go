@@ -20,10 +20,11 @@ import (
 )
 
 func Test_run_accounts_lists_open_accounts_with_their_balances(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -37,10 +38,11 @@ func Test_run_accounts_lists_open_accounts_with_their_balances(t *testing.T) {
 }
 
 func Test_run_accounts_all_lists_closed_accounts(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -55,9 +57,10 @@ func Test_run_accounts_all_lists_closed_accounts(t *testing.T) {
 }
 
 func Test_run_accounts_refuses_when_home_is_unset(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -66,23 +69,25 @@ func Test_run_accounts_refuses_when_home_is_unset(t *testing.T) {
 }
 
 func Test_run_accounts_reports_a_failed_stdout_write(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 	var stderr bytes.Buffer
 
-	exitCode := run(context.Background(), []string{"accounts"}, failingWriter{err: errNoSpace}, &stderr)
+	exitCode := runIn(context.Background(), home, []string{"accounts"}, failingWriter{err: errNoSpace}, &stderr)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, "quarry: cannot write the result to stdout: no space left on device\n", stderr.String())
 }
 
 func Test_run_accounts_help_describes_the_command_without_needing_home(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--help"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--help"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -127,7 +132,7 @@ func syncAccountsFixture(t *testing.T, home string) {
 	addTransaction(b, visa, "-1204.17", past)
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 }
 
 // addTransaction adds one transaction with a single split of the same amount.
@@ -144,14 +149,15 @@ func syncClosedAccountsFixture(t *testing.T, home string, n int) {
 	}
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 }
 
 func Test_run_accounts_says_how_to_list_them_when_every_account_is_closed(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncClosedAccountsFixture(t, home, 3)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, "Account  Type  Currency  Balance  Status\n", stdout.String())
@@ -159,10 +165,11 @@ func Test_run_accounts_says_how_to_list_them_when_every_account_is_closed(t *tes
 }
 
 func Test_run_accounts_all_lists_closed_accounts_without_a_note(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncClosedAccountsFixture(t, home, 3)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -186,14 +193,15 @@ func syncNotInReportsFixture(t *testing.T, home string) {
 	b.Account(v9fixture.AccountRow{Name: "Old Visa", Type: "CREDITCARD", Currency: "CAD", Closed: true, Active: true, UsedInReports: off})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 }
 
 func Test_run_accounts_all_marks_accounts_left_out_of_reports(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncNotInReportsFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -216,14 +224,15 @@ func syncLinkedTrackingFixture(t *testing.T, home string) {
 	b.Account(v9fixture.AccountRow{Name: "Gone Linked", Type: "CREDITCARD", Currency: "CAD", Closed: true, Active: true, UsedInReports: off, SimpleInvesting: on})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
 
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 }
 
 func Test_run_accounts_all_marks_accounts_that_use_linked_account_tracking(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncLinkedTrackingFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -252,21 +261,22 @@ func closedAccount(a store.Account) store.Account {
 	return a
 }
 
-// seedAccounts stores accounts under a fresh HOME with rates and no transactions.
-func seedAccounts(t *testing.T, accounts []store.Account, rates ...store.Rate) {
+// seedAccounts stores accounts under a fresh home with rates and no transactions.
+func seedAccounts(t *testing.T, accounts []store.Account, rates ...store.Rate) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(accounts), rates...)
+	return home
 }
 
 type accountsOutput struct{ text, textErr, json, jsonErr string }
 
 // runAccountsBothForms runs accounts with args in text and then --json form, returning both runs' output.
-func runAccountsBothForms(t *testing.T, args ...string) accountsOutput {
+func runAccountsBothForms(t *testing.T, home string, args ...string) accountsOutput {
 	t.Helper()
-	textCode, textOut, textErr := runCapture(context.Background(), append([]string{"accounts"}, args...))
+	textCode, textOut, textErr := runCaptureIn(context.Background(), home, append([]string{"accounts"}, args...))
 	require.Equal(t, 0, textCode, textErr.String())
-	jsonCode, jsonOut, jsonErr := runCapture(context.Background(), append([]string{"accounts", "--json"}, args...))
+	jsonCode, jsonOut, jsonErr := runCaptureIn(context.Background(), home, append([]string{"accounts", "--json"}, args...))
 	require.Equal(t, 0, jsonCode, jsonErr.String())
 	return accountsOutput{text: textOut.String(), textErr: textErr.String(), json: jsonOut.String(), jsonErr: jsonErr.String()}
 }
@@ -282,6 +292,7 @@ var (
 )
 
 func Test_run_accounts_warns_of_the_missing_rate_and_shows_no_rate_in_both_forms(t *testing.T) {
+	t.Parallel()
 	cadAndUSDChequing := []store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}
 	cases := []struct {
 		name     string
@@ -320,9 +331,10 @@ func Test_run_accounts_warns_of_the_missing_rate_and_shows_no_rate_in_both_forms
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedAccounts(t, c.accounts, c.rates...)
+			t.Parallel()
+			home := seedAccounts(t, c.accounts, c.rates...)
 
-			got := runAccountsBothForms(t, c.args...)
+			got := runAccountsBothForms(t, home, c.args...)
 
 			assert.Equal(t, "quarry: warning: "+c.want+"\n", got.textErr)
 			assert.Contains(t, got.text, c.noRate)
@@ -333,6 +345,7 @@ func Test_run_accounts_warns_of_the_missing_rate_and_shows_no_rate_in_both_forms
 }
 
 func Test_accounts_warn_of_no_rates_only_when_a_balance_needed_one(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		accounts []store.Account
@@ -356,9 +369,10 @@ func Test_accounts_warn_of_no_rates_only_when_a_balance_needed_one(t *testing.T)
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedAccounts(t, c.accounts, c.rates...)
+			t.Parallel()
+			home := seedAccounts(t, c.accounts, c.rates...)
 
-			got := runAccountsBothForms(t, c.args...)
+			got := runAccountsBothForms(t, home, c.args...)
 
 			assert.Empty(t, got.textErr)
 			assert.Empty(t, got.jsonErr)
@@ -369,6 +383,7 @@ func Test_accounts_warn_of_no_rates_only_when_a_balance_needed_one(t *testing.T)
 }
 
 func Test_run_accounts_header_only_keeps_the_column_and_prints_only_the_all_closed_note(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -381,9 +396,10 @@ func Test_run_accounts_header_only_keeps_the_column_and_prints_only_the_all_clos
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			seedAccounts(t, []store.Account{closedAccount(usdChequingAccount("acct-usd", 1))})
+			t.Parallel()
+			home := seedAccounts(t, []store.Account{closedAccount(usdChequingAccount("acct-usd", 1))})
 
-			got := runAccountsBothForms(t, c.args...)
+			got := runAccountsBothForms(t, home, c.args...)
 
 			assert.Equal(t, c.text, got.text)
 			assert.Equal(t, "quarry: warning: "+note+"\n", got.textErr)
@@ -393,9 +409,10 @@ func Test_run_accounts_header_only_keeps_the_column_and_prints_only_the_all_clos
 }
 
 func Test_run_accounts_all_converts_a_closed_account_like_any_other(t *testing.T) {
-	seedAccounts(t, []store.Account{closedAccount(usdChequingAccount("acct-usd", 1))}, pastRate)
+	t.Parallel()
+	home := seedAccounts(t, []store.Account{closedAccount(usdChequingAccount("acct-usd", 1))}, pastRate)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -403,9 +420,10 @@ func Test_run_accounts_all_converts_a_closed_account_like_any_other(t *testing.T
 }
 
 func Test_run_accounts_all_pads_a_no_rate_cell_so_a_closed_Status_follows_it_in_the_column(t *testing.T) {
-	seedAccounts(t, []store.Account{chequingAccount("acct-cad", 1), closedAccount(brokerageAccount("acct-brk", 2, "USD"))})
+	t.Parallel()
+	home := seedAccounts(t, []store.Account{chequingAccount("acct-cad", 1), closedAccount(brokerageAccount("acct-brk", 2, "USD"))})
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, ""+
@@ -415,12 +433,13 @@ func Test_run_accounts_all_pads_a_no_rate_cell_so_a_closed_Status_follows_it_in_
 }
 
 func Test_run_accounts_lists_the_config_warning_before_the_no_rates_warning_in_both_forms(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows([]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}))
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	configWarning := configShown + ": unknown key snapshot.keep; quarry ignores it"
 
-	got := runAccountsBothForms(t)
+	got := runAccountsBothForms(t, home)
 
 	stderr := "quarry: warning: " + configWarning + "\nquarry: warning: " + noRatesCADWarning + "\n"
 	assert.Equal(t, stderr, got.textErr)
@@ -444,11 +463,11 @@ type accountFXJSON struct {
 	ConvertedBalance *string `json:"converted_balance"`
 }
 
-// accountsFXStore holds, under a fresh HOME, a CAD chequing account with 12,345.67, a USD one with 8,310.00 and a
+// accountsFXStore holds, under a fresh home, a CAD chequing account with 12,345.67, a USD one with 8,310.00 and a
 // USD brokerage account with no transactions. USD/CAD is 1.25 from 2026-01-02 and 1.60 from 2099, which never applies.
-func accountsFXStore(t *testing.T) {
+func accountsFXStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -462,10 +481,12 @@ func accountsFXStore(t *testing.T) {
 		store.Rate{Date: day(2026, time.January, 2), USDCAD: money.Rate(1_250_000), Series: "FXUSDCAD"},
 		store.Rate{Date: day(2099, time.January, 2), USDCAD: money.Rate(1_600_000), Series: "FXUSDCAD"},
 	)
+	return home
 }
 
 func Test_run_accounts_shows_each_balance_in_the_reporting_currency(t *testing.T) {
-	accountsFXStore(t)
+	t.Parallel()
+	home := accountsFXStore(t)
 	cadText := "" +
 		"Account      Type       Currency    Balance     In CAD  Status\n" +
 		"Brokerage    brokerage  USD            0.00       0.00  unclassified\n" +
@@ -503,7 +524,8 @@ func Test_run_accounts_shows_each_balance_in_the_reporting_currency(t *testing.T
 	}
 	for _, c := range cases {
 		t.Run(c.name+" text", func(t *testing.T) {
-			exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"accounts"}, c.args...))
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"accounts"}, c.args...))
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -512,7 +534,8 @@ func Test_run_accounts_shows_each_balance_in_the_reporting_currency(t *testing.T
 		})
 
 		t.Run(c.name+" json", func(t *testing.T) {
-			exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"accounts", "--json"}, c.args...))
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"accounts", "--json"}, c.args...))
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -525,7 +548,8 @@ func Test_run_accounts_shows_each_balance_in_the_reporting_currency(t *testing.T
 }
 
 func Test_run_accounts_shows_an_investment_balance_as_cash_plus_holdings_value(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := func(d int) time.Time { return time.Date(2026, time.March, d, 0, 0, 0, 0, time.UTC) }
 	rows := spendRows(
 		[]store.Account{
@@ -548,7 +572,7 @@ func Test_run_accounts_shows_an_investment_balance_as_cash_plus_holdings_value(t
 	rows.Splits = append(rows.Splits, store.Split{ID: "split-inv-cad", SourceID: 3, TransactionID: "txn-inv-cad", Amount: -10_000})
 	replaceStore(t, home, rows)
 
-	got := runAccountsBothForms(t, "--currency", "native")
+	got := runAccountsBothForms(t, home, "--currency", "native")
 
 	assert.Empty(t, got.textErr)
 	assert.Empty(t, got.jsonErr)
@@ -587,10 +611,11 @@ func boughtOnMarginRows(account store.Account) store.Rows {
 }
 
 func Test_run_accounts_shows_an_overdrawn_investment_balance_with_its_minus_sign(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, boughtOnMarginRows(brokerageAccount("acct-brokerage", 1, "CAD")))
 
-	got := runAccountsBothForms(t, "--currency", "native")
+	got := runAccountsBothForms(t, home, "--currency", "native")
 
 	assert.Empty(t, got.textErr)
 	assert.Equal(t, ""+
@@ -604,10 +629,11 @@ func Test_run_accounts_shows_an_overdrawn_investment_balance_with_its_minus_sign
 }
 
 func Test_run_accounts_all_json_carries_a_closed_investment_accounts_cash_and_holdings_value(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, boughtOnMarginRows(closedAccount(brokerageAccount("acct-brokerage", 1, "CAD"))))
 
-	got := runAccountsBothForms(t, "--all", "--currency", "native")
+	got := runAccountsBothForms(t, home, "--all", "--currency", "native")
 
 	doc := decodeDoc[accountsJSON](t, []byte(got.json))
 	require.Len(t, doc.Accounts, 1)
@@ -617,7 +643,8 @@ func Test_run_accounts_all_json_carries_a_closed_investment_accounts_cash_and_ho
 }
 
 func Test_run_accounts_converts_an_investment_balance_as_cash_plus_holdings_value(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	when := day(2026, time.March, 2)
 	rows := spendRows(
 		[]store.Account{{ID: "acct-brokerage", SourceID: 1, Name: "Brokerage", Type: store.AccountTypeBrokerage, Currency: "USD", Active: true}},
@@ -655,7 +682,8 @@ func Test_run_accounts_converts_an_investment_balance_as_cash_plus_holdings_valu
 	}
 	for _, c := range cases {
 		t.Run(c.name+" text", func(t *testing.T) {
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--currency", c.currency})
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--currency", c.currency})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -663,7 +691,8 @@ func Test_run_accounts_converts_an_investment_balance_as_cash_plus_holdings_valu
 		})
 
 		t.Run(c.name+" json", func(t *testing.T) {
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--json", "--currency", c.currency})
+			t.Parallel()
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--json", "--currency", c.currency})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -691,14 +720,15 @@ const unpricedHoldingPattern = `"%s" holds 1 security with no price on or before
 	`so its balance leaves it out; enter a price in Quicken, then run quarry sync`
 
 func Test_run_accounts_lists_the_unpriced_holding_warning_after_the_config_warning_and_before_the_no_rates_warning(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	brokerage := store.Account{ID: "acct-brokerage", SourceID: 1, Name: "Brokerage", Type: store.AccountTypeBrokerage, Currency: "USD", Active: true}
 	replaceStore(t, home, unpricedHoldingRows([]store.Account{brokerage}, brokerage, "USD"))
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	configWarning := configShown + ": unknown key snapshot.keep; quarry ignores it"
 	holdingPattern := fmt.Sprintf(unpricedHoldingPattern, "Brokerage")
 
-	got := runAccountsBothForms(t)
+	got := runAccountsBothForms(t, home)
 
 	lines := strings.Split(strings.TrimSuffix(got.textErr, "\n"), "\n")
 	require.Len(t, lines, 3)
@@ -714,12 +744,13 @@ func Test_run_accounts_lists_the_unpriced_holding_warning_after_the_config_warni
 }
 
 func Test_run_accounts_warns_about_a_closed_accounts_unpriced_holding_only_with_all(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	oldRRSP := closedAccount(store.Account{ID: "acct-old", SourceID: 2, Name: "Old RRSP", Type: store.AccountTypeBrokerage, Currency: "CAD"})
 	replaceStore(t, home, unpricedHoldingRows([]store.Account{chequingAccount("acct-chequing", 1), oldRRSP}, oldRRSP, "CAD"))
 
-	listed := runAccountsBothForms(t)
-	withAll := runAccountsBothForms(t, "--all")
+	listed := runAccountsBothForms(t, home)
+	withAll := runAccountsBothForms(t, home, "--all")
 
 	assert.Empty(t, listed.textErr)
 	assert.Equal(t, []string{}, warningsOf(t, listed.json))
@@ -750,7 +781,8 @@ type accountsJSON struct {
 }
 
 func Test_run_accounts_json_returns_accounts_as_a_document(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	bank := b.Institution(v9fixture.InstitutionRow{Name: "First Bank"})
 	chequing := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Institution: bank, Active: true})
@@ -761,10 +793,10 @@ func Test_run_accounts_json_returns_accounts_as_a_document(t *testing.T) {
 	addTransaction(b, chequing, "-54.33", past)
 	addTransaction(b, rrsp, "1000.00", past)
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 	before := time.Now()
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--json", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--json", "--currency", "native"})
 
 	after := time.Now()
 	require.Equal(t, 0, exitCode, stderr.String())
@@ -831,10 +863,11 @@ func Test_run_accounts_json_returns_accounts_as_a_document(t *testing.T) {
 }
 
 func Test_run_accounts_json_reports_the_all_closed_note_in_both_streams(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncClosedAccountsFixture(t, home, 3)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--json", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--json", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	got := decodeDoc[accountsJSON](t, stdout.Bytes())
@@ -845,10 +878,11 @@ func Test_run_accounts_json_reports_the_all_closed_note_in_both_streams(t *testi
 }
 
 func Test_run_accounts_json_carries_in_reports_per_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncNotInReportsFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--json", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--json", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	got := decodeDoc[accountsJSON](t, stdout.Bytes())
@@ -861,10 +895,11 @@ func Test_run_accounts_json_carries_in_reports_per_account(t *testing.T) {
 }
 
 func Test_run_accounts_json_carries_linked_tracking_per_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncLinkedTrackingFixture(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"accounts", "--all", "--json", "--currency", "native"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"accounts", "--all", "--json", "--currency", "native"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	got := decodeDoc[accountsJSON](t, stdout.Bytes())
@@ -897,14 +932,14 @@ func syncUnmatchedFixture(t *testing.T, home string) {
 	t.Helper()
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	writeConfig(t, home, unmatchedConfig)
 }
 
 // jsonWarnings runs args and returns the warnings array of its --json document and its stderr.
-func jsonWarnings(t *testing.T, args ...string) ([]string, string) {
+func jsonWarnings(t *testing.T, home string, args ...string) ([]string, string) {
 	t.Helper()
-	exitCode, stdout, stderr := runCapture(context.Background(), args)
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, args)
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
 		Warnings []string `json:"warnings"`
@@ -914,12 +949,14 @@ func jsonWarnings(t *testing.T, args ...string) ([]string, string) {
 }
 
 func Test_run_accounts_and_findings_json_name_the_config_by_absolute_path_in_a_no_account_warning(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"accounts", "findings"} {
 		t.Run(command, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			syncUnmatchedFixture(t, home)
 
-			warnings, stderr := jsonWarnings(t, command, "--json")
+			warnings, stderr := jsonWarnings(t, home, command, "--json")
 
 			assert.Equal(t, unmatchedWarningsAt(configPath(home)), warnings)
 			assert.Equal(t, unmatchedStderr, stderr)
@@ -928,24 +965,25 @@ func Test_run_accounts_and_findings_json_name_the_config_by_absolute_path_in_a_n
 }
 
 func Test_run_accounts_warns_nothing_about_a_listed_closed_account_without_all(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	closed := b.Account(v9fixture.AccountRow{Name: "Old RRSP", Type: "RETIREMENTIRA", Currency: "CAD", Closed: true})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	writeConfig(t, home, fmt.Sprintf("[accounts]\nregistered = [\"acct-%d\"]\n", closed))
 
-	warnings, stderr := jsonWarnings(t, "accounts", "--json")
+	warnings, stderr := jsonWarnings(t, home, "accounts", "--json")
 
 	assert.Empty(t, warnings)
 	assert.NotContains(t, stderr, "which is not an account")
 }
 
 func Test_run_mcp_data_quality_names_the_config_by_absolute_path_in_a_no_account_warning(t *testing.T) {
-	var home string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, h string) {
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, h string) {
 		t.Helper()
-		home = h
 		syncUnmatchedFixture(t, h)
 	})
 
@@ -960,12 +998,13 @@ func Test_run_mcp_data_quality_names_the_config_by_absolute_path_in_a_no_account
 }
 
 func Test_run_status_and_sync_stay_silent_about_a_listed_id_that_names_no_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncUnmatchedFixture(t, home)
-	control, _ := jsonWarnings(t, "accounts", "--json")
+	control, _ := jsonWarnings(t, home, "accounts", "--json")
 	require.Equal(t, unmatchedWarningsAt(configPath(home)), control)
 
-	statusWarnings, statusStderr := jsonWarnings(t, "status", "--json")
+	statusWarnings, statusStderr := jsonWarnings(t, home, "status", "--json")
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	exitCode, _, syncStderr := syncNewBundle(t, home, "DocumentsB", b)
@@ -977,13 +1016,13 @@ func Test_run_status_and_sync_stay_silent_about_a_listed_id_that_names_no_accoun
 }
 
 func Test_run_mcp_sync_status_stays_silent_about_a_listed_id_that_names_no_account(t *testing.T) {
-	var home string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, h string) {
+	t.Parallel()
+	home := newTestHome(t)
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, h string) {
 		t.Helper()
-		home = h
 		syncUnmatchedFixture(t, h)
 	})
-	control, _ := jsonWarnings(t, "accounts", "--json")
+	control, _ := jsonWarnings(t, home, "accounts", "--json")
 	require.Equal(t, unmatchedWarningsAt(configPath(home)), control)
 
 	doc := readSyncStatus(ctx, t, peer)
@@ -995,17 +1034,19 @@ func Test_run_mcp_sync_status_stays_silent_about_a_listed_id_that_names_no_accou
 }
 
 func Test_run_accounts_and_findings_warn_a_listed_id_that_names_no_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	writeConfig(t, home, "[accounts]\nregistered = [\"acct-99\"]\nnon-registered = [\"RBC 12345678\"]\n")
 	const warningLead = "quarry: warning: " + configShown + ": accounts."
 	const warningTail = ", which is not an account in quarry's store; quarry skips it\n"
 
 	for _, command := range []string{"accounts", "findings"} {
 		t.Run(command, func(t *testing.T) {
-			exitCode, _, stderr := runCapture(context.Background(), []string{command})
+			t.Parallel()
+			exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{command})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Contains(t, stderr.String(), warningLead+`registered lists "acct-99"`+warningTail)
@@ -1016,30 +1057,33 @@ func Test_run_accounts_and_findings_warn_a_listed_id_that_names_no_account(t *te
 
 // seedWideBrokerageStore stores a CAD brokerage holding 999,999,999,999.999999 shares priced at the same, so its
 // balance passes 64 bits of cents.
-func seedWideBrokerageStore(t *testing.T) {
+func seedWideBrokerageStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	const widest = 999_999_999_999_999_999
 	rows := spendRows([]store.Account{brokerageAccount("acct-cad", 1, "CAD")})
 	rows.Securities = []store.Security{{ID: "sec-wide", SourceID: 1, Name: "Wide Fund", Ticker: new("WIDE"), Currency: new("CAD")}}
 	rows.InvestmentTransactions = []store.InvestmentTransaction{holdingsBuy("inv-wide", 1, "acct-cad", "sec-wide", "CAD", widest)}
 	rows.Prices = []store.Price{{SecurityID: "sec-wide", SourceID: 1, Date: holdingsDay(2), Price: widest}}
 	replaceStore(t, home, rows)
+	return home
 }
 
 func Test_run_accounts_lists_a_balance_past_64_bits_in_exact_cents(t *testing.T) {
-	seedWideBrokerageStore(t)
+	t.Parallel()
+	home := seedWideBrokerageStore(t)
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"accounts"}, holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"accounts"}, holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "999,999,999,999,999,998,000,000.00")
 }
 
 func Test_run_holdings_of_a_named_account_resolves_an_account_whose_balance_passes_64_bits(t *testing.T) {
-	seedWideBrokerageStore(t)
+	t.Parallel()
+	home := seedWideBrokerageStore(t)
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"holdings", "--account", "Brokerage"}, holdingsClock())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"holdings", "--account", "Brokerage"}, holdingsClock())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Wide Fund (WIDE)")

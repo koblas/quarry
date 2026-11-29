@@ -36,7 +36,8 @@ func seedStoreWithoutFindings(t *testing.T, home string) {
 }
 
 func Test_run_findings_lists_open_findings_by_type_with_their_fix(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	visaPK := b.Account(v9fixture.AccountRow{Name: "Visa", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -51,9 +52,9 @@ func Test_run_findings_lists_open_findings_by_type_with_their_fix(t *testing.T) 
 	transferTxn := b.Transaction(v9fixture.TransactionRow{Account: visaPK, Amount: "1200.00", PostedDate: &transferDay, Payee: paymentPK})
 	transferLeg := b.Entry(v9fixture.EntryRow{Parent: transferTxn, Amount: "1200.00", QuickenID: 3001, Transfer: "Savings"})
 	addUncategorizedPayeeSplits(b, chequingPK, amazonPK)
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -74,10 +75,11 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 }
 
 func Test_run_findings_says_no_open_findings_when_the_store_has_none(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	seedStoreWithoutFindings(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -85,10 +87,11 @@ func Test_run_findings_says_no_open_findings_when_the_store_has_none(t *testing.
 }
 
 func Test_run_findings_json_with_none_open_prints_empty_lists_not_null(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	seedStoreWithoutFindings(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.JSONEq(t, `{
@@ -101,12 +104,13 @@ func Test_run_findings_json_with_none_open_prints_empty_lists_not_null(t *testin
 }
 
 func Test_run_findings_refuses_a_store_built_before_findings_existed(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStoreFixture(t, home, phaseOneImportRunsDDL+
 		"CREATE TABLE store_info (format_version INTEGER, quarry_version VARCHAR, built_at TIMESTAMP);"+
 		"INSERT INTO store_info VALUES (3, '0.3.0', TIMESTAMP '2026-09-27 14:30:05');")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -123,6 +127,7 @@ func categorizedPayeeTxn(b *v9fixture.Builder, account, payee, category int64, p
 }
 
 func Test_run_findings_rejects_usage_it_cannot_use(t *testing.T) {
+	t.Parallel()
 	const types = "duplicate, one-sided-transfer, unlinked-transfer, uncategorized, mixed-categories, payee-variants, similar-categories, unused-category, unclassified-account or shares-without-cost"
 	cases := []struct {
 		name       string
@@ -144,9 +149,10 @@ func Test_run_findings_rejects_usage_it_cannot_use(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -162,17 +168,18 @@ func pinFirstFoundAt(t *testing.T, home string) {
 }
 
 func Test_run_findings_json_prints_the_ruled_document_for_one_open_duplicate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	hydroPK := b.Payee(v9fixture.PayeeRow{Name: "Hydro One"})
 	billsPK := b.Category(v9fixture.TagRow{Name: "Bills", Type: new(int64(1))})
 	first := categorizedPayeeTxn(b, chequingPK, hydroPK, billsPK, time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), "-142.17")
 	second := categorizedPayeeTxn(b, chequingPK, hydroPK, billsPK, time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC), "-142.17")
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	pinFirstFoundAt(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -205,7 +212,8 @@ func Test_run_findings_json_prints_the_ruled_document_for_one_open_duplicate(t *
 }
 
 func Test_run_findings_json_items_of_a_one_sided_transfer_and_an_uncategorized_payee_carry_their_own_fields(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	visaPK := b.Account(v9fixture.AccountRow{Name: "Visa", Type: "CHECKING", Currency: "USD", Active: true})
 	paymentPK := b.Payee(v9fixture.PayeeRow{Name: "Payment"})
@@ -216,10 +224,10 @@ func Test_run_findings_json_items_of_a_one_sided_transfer_and_an_uncategorized_p
 	uncategorizedDay := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	uncategorizedTxn := b.Transaction(v9fixture.TransactionRow{Account: visaPK, Amount: "-10.00", PostedDate: &uncategorizedDay, Payee: amazonPK})
 	uncategorizedSplit := b.Entry(v9fixture.EntryRow{Parent: uncategorizedTxn, Amount: "-10.00"})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	pinFirstFoundAt(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.JSONEq(t, fmt.Sprintf(`{
@@ -261,11 +269,12 @@ func Test_run_findings_json_items_of_a_one_sided_transfer_and_an_uncategorized_p
 }
 
 func Test_run_findings_json_lists_a_config_warning_without_the_prefix_and_prints_it_to_stderr(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	seedStoreWithoutFindings(t, home)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -279,6 +288,7 @@ func Test_run_findings_json_lists_a_config_warning_without_the_prefix_and_prints
 }
 
 func Test_run_findings_reports_a_failed_stdout_write(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -288,11 +298,12 @@ func Test_run_findings_reports_a_failed_stdout_write(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			seedStoreWithoutFindings(t, home)
 			var stderr bytes.Buffer
 
-			exitCode := run(context.Background(), c.args, failingWriter{err: errNoSpace}, &stderr)
+			exitCode := runIn(context.Background(), home, c.args, failingWriter{err: errNoSpace}, &stderr)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Equal(t, "quarry: cannot write the result to stdout: no space left on device\n", stderr.String())
@@ -369,12 +380,13 @@ func quotedList(items []string) string {
 	return strings.Join(quoted, ", ")
 }
 
+// Sets the process-local zone: no t.Parallel.
 func Test_run_findings_status_all_type_duplicate_marks_ignored_shows_fixed_as_a_date_line_and_counts_duplicates_only(t *testing.T) {
-	home := newHome(t)
+	home := newTestHome(t)
 	inZone(t, time.FixedZone("UTC-5", -5*60*60))
 	ids := syncFiltersStore(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--status", "all", "--type", "duplicate"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--status", "all", "--type", "duplicate"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -391,12 +403,13 @@ func Test_run_findings_status_all_type_duplicate_marks_ignored_shows_fixed_as_a_
 `, ids.open, ids.ignored, ids.fixed), stdout.String())
 }
 
+// Sets the process-local zone: no t.Parallel.
 func Test_run_findings_status_fixed_lists_only_the_fixed_finding_as_a_date_line(t *testing.T) {
-	home := newHome(t)
+	home := newTestHome(t)
 	inZone(t, time.UTC)
 	ids := syncFiltersStore(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--status", "fixed"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--status", "fixed"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -404,10 +417,11 @@ func Test_run_findings_status_fixed_lists_only_the_fixed_finding_as_a_date_line(
 }
 
 func Test_run_findings_status_ignored_lists_only_the_ignored_finding_without_a_marker_or_hint(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncFiltersStore(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--status", "ignored"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--status", "ignored"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -421,12 +435,13 @@ func Test_run_findings_status_ignored_lists_only_the_ignored_finding_without_a_m
 }
 
 func Test_run_findings_type_duplicate_warns_about_an_unmatched_id_but_not_one_the_type_filters_out(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	sync := syncFiltersBundle(t, home, "DocumentsA", true)
 	const unmatched = "duplicate:txn-9998+txn-9999"
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%s]\n", quotedList([]string{sync.uncategorized, unmatched})))
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"findings", "--type", "duplicate"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--type", "duplicate"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": findings.ignore lists \""+unmatched+
@@ -434,11 +449,12 @@ func Test_run_findings_type_duplicate_warns_about_an_unmatched_id_but_not_one_th
 }
 
 func Test_run_findings_json_status_all_type_duplicate_prints_each_finding_with_its_status_and_fixed_at(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncFiltersStore(t, home)
 	pinFirstFoundAt(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--status", "all", "--type", "duplicate"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--status", "all", "--type", "duplicate"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -504,11 +520,12 @@ func syncCSVDuplicates(t *testing.T, home, dir string, withFixed bool) csvDuplic
 }
 
 func Test_run_findings_status_all_csv_prints_a_row_per_duplicate_item_and_one_row_for_the_fixed_finding(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncCSVDuplicates(t, home, "DocumentsA", true)
 	syncCSVDuplicates(t, home, "DocumentsB", false)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--status", "all", "--csv"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--status", "all", "--csv"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -538,7 +555,7 @@ func syncIgnoreFixture(t *testing.T, home string) ignoreFixtureIDs {
 	first := categorizedPayeeTxn(b, chequingPK, hydroPK, billsPK, time.Date(2026, 8, 3, 0, 0, 0, 0, time.UTC), "-142.17")
 	second := categorizedPayeeTxn(b, chequingPK, hydroNetworksPK, billsPK, time.Date(2026, 8, 5, 0, 0, 0, 0, time.UTC), "-142.17")
 	addUncategorizedPayeeSplits(b, chequingPK, amazonPK)
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return ignoreFixtureIDs{
 		duplicate:     fmt.Sprintf("duplicate:txn-%d+txn-%d", first, second),
 		uncategorized: fmt.Sprintf("uncategorized:payee-%d", amazonPK),
@@ -546,11 +563,12 @@ func syncIgnoreFixture(t *testing.T, home string) ignoreFixtureIDs {
 }
 
 func Test_run_findings_leaves_an_ignored_id_off_the_list_and_counts_it_in_the_footer(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncIgnoreFixture(t, home)
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%q]\n", ids.duplicate))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -562,11 +580,12 @@ func Test_run_findings_leaves_an_ignored_id_off_the_list_and_counts_it_in_the_fo
 }
 
 func Test_run_findings_warns_about_an_ignored_id_that_is_not_a_finding(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncIgnoreFixture(t, home)
 	writeConfig(t, home, "[findings]\nignore = [\"uncategorized:payee-999\"]\n")
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, "quarry: warning: "+configShown+
@@ -575,11 +594,12 @@ func Test_run_findings_warns_about_an_ignored_id_that_is_not_a_finding(t *testin
 }
 
 func Test_run_findings_json_lists_an_unmatched_ignore_id_after_the_config_warning(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncIgnoreFixture(t, home)
 	writeConfig(t, home, "colour = \"red\"\n[findings]\nignore = [\"uncategorized:payee-999\"]\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	unknownKey := configShown + ": unknown key colour; quarry ignores it"
@@ -596,7 +616,8 @@ func Test_run_findings_json_lists_an_unmatched_ignore_id_after_the_config_warnin
 }
 
 func Test_run_findings_quotes_and_orders_every_unmatched_ignore_id_in_stderr_and_json_warnings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncIgnoreFixture(t, home)
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [\"\", \"a\\\"b\\\\c\\n\\u0001\", \"\", \"last:1\", %q]\n", ids.duplicate))
 	lists := func(quoted string) string {
@@ -608,7 +629,7 @@ func Test_run_findings_quotes_and_orders_every_unmatched_ignore_id_in_stderr_and
 		wantJSON[i] = strings.Replace(line, configShown, configPath(home), 1)
 	}
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+strings.Join(want, "\nquarry: warning: ")+"\n", stderr.String())
@@ -620,29 +641,32 @@ func Test_run_findings_quotes_and_orders_every_unmatched_ignore_id_in_stderr_and
 }
 
 func Test_run_findings_shows_the_hint_when_findings_ignore_is_an_empty_list(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncIgnoreFixture(t, home)
 	writeConfig(t, home, "[findings]\nignore = []\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "2 open findings\nIgnore a finding by adding its id to findings.ignore in "+configShown)
 }
 
 func Test_run_findings_hides_the_hint_when_findings_ignore_lists_only_unmatched_ids(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncIgnoreFixture(t, home)
 	writeConfig(t, home, "[findings]\nignore = [\"uncategorized:payee-999\"]\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.True(t, strings.HasSuffix(stdout.String(), "\n2 open findings\n"), stdout.String())
 }
 
 func Test_run_findings_counts_an_ignored_finding_that_is_fixed_as_fixed(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	ids := syncIgnoreFixture(t, home)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -657,7 +681,7 @@ func Test_run_findings_counts_an_ignored_finding_that_is_fixed_as_fixed(t *testi
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%q]\n", ids.duplicate))
 	var stdout, stderr bytes.Buffer
 
-	exitCode = run(context.Background(), []string{"findings"}, &stdout, &stderr)
+	exitCode = runIn(context.Background(), home, []string{"findings"}, &stdout, &stderr)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -665,15 +689,16 @@ func Test_run_findings_counts_an_ignored_finding_that_is_fixed_as_fixed(t *testi
 }
 
 func Test_run_sync_refuses_a_findings_ignore_that_is_not_a_list_before_taking_a_snapshot(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	quarryDir := storeDirUnder(home)
 	var goodStdout, goodStderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync"}, &goodStdout, &goodStderr), goodStderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"sync"}, &goodStdout, &goodStderr), goodStderr.String())
 	storeBefore := fileDigest(t, filepath.Join(quarryDir, "quarry.duckdb"))
 	writeConfig(t, home, "findings.ignore = \"duplicate:txn-1+txn-2\"\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	assert.Equal(t, 1, countFilesWithSuffix(t, filepath.Join(quarryDir, "snapshots"), ".sqlite"))
 	assert.Equal(t, storeBefore, fileDigest(t, filepath.Join(quarryDir, "quarry.duckdb")))
@@ -705,7 +730,7 @@ INSERT INTO findings VALUES
 func syncNewBundle(t *testing.T, home, dir string, b *v9fixture.Builder, extra ...string) (int, string, string) {
 	t.Helper()
 	bundle := b.WriteBundle(t, filepath.Join(home, dir))
-	exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"sync", "--quicken", bundle.Dir}, extra...))
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"sync", "--quicken", bundle.Dir}, extra...))
 	return exitCode, stdout.String(), stderr.String()
 }
 
@@ -721,18 +746,20 @@ func syncWithFaultedFindings(t *testing.T, home string, stmt func(findingID stri
 }
 
 func Test_run_sync_from_warns_and_restarts_findings_history_when_the_previous_findings_table_repeats_an_id(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, _ := syncThenWrite(t, home)
 	editStore(t, home, findingsTableRepeating("uncategorized:payee-1"))
 
-	exitCode, _, stderr := runSyncFrom(t, id)
+	exitCode, _, stderr := runSyncFrom(t, home, id)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: "+findingsRepeatWarning+"\n", stderr)
 }
 
 func Test_run_sync_after_a_findings_fault_prints_the_findings_line_without_new_or_fixed_clauses(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, stdout, stderr := syncWithFaultedFindings(t, home, findingsTableRepeating)
 
@@ -741,7 +768,8 @@ func Test_run_sync_after_a_findings_fault_prints_the_findings_line_without_new_o
 }
 
 func Test_run_sync_json_after_a_findings_fault_lists_the_findings_warning_and_counts_every_open_finding_as_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, stdout, stderr := syncWithFaultedFindings(t, home, findingsTableRepeating, "--json")
 
@@ -751,7 +779,8 @@ func Test_run_sync_json_after_a_findings_fault_lists_the_findings_warning_and_co
 }
 
 func Test_run_sync_prints_the_import_history_line_then_the_findings_line_when_both_tables_are_faulty(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, _, stderr := syncWithFaultedFindings(t, home, func(id string) string {
 		return findingsTableRepeating(id) + ";" + importRunsIDTooLarge
@@ -762,7 +791,8 @@ func Test_run_sync_prints_the_import_history_line_then_the_findings_line_when_bo
 }
 
 func Test_run_sync_json_lists_the_import_history_warning_then_the_findings_warning_when_both_tables_are_faulty(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, stdout, stderr := syncWithFaultedFindings(t, home, func(id string) string {
 		return findingsTableRepeating(id) + ";" + importRunsIDTooLarge
@@ -789,16 +819,18 @@ func syncCostco(t *testing.T, home string) int64 {
 		txn := b.Transaction(v9fixture.TransactionRow{Account: chequingPK, Amount: "-10.00", PostedDate: &day, Payee: costcoPK})
 		b.Entry(v9fixture.EntryRow{Parent: txn, Amount: "-10.00", CategoryTag: category})
 	}
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return costcoPK
 }
 
 func Test_run_findings_reports_a_mixed_categories_payee(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	costcoPK := syncCostco(t, home)
 
 	t.Run("lists_the_payee_with_its_category_rows", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--type", "mixed-categories"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--type", "mixed-categories"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -814,7 +846,8 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 	})
 
 	t.Run("json_gives_the_item_its_payee_category_and_count", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "mixed-categories"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "mixed-categories"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -857,16 +890,18 @@ func syncTimHortons(t *testing.T, home string) (int64, int64) {
 		txn := b.Transaction(v9fixture.TransactionRow{Account: chequingPK, Amount: amount, PostedDate: &day, Payee: payee})
 		b.Entry(v9fixture.EntryRow{Parent: txn, Amount: amount, CategoryTag: groceriesPK})
 	}
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return numberedPK, plainPK
 }
 
 func Test_run_findings_reports_payee_variants(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	numberedPK, plainPK := syncTimHortons(t, home)
 
 	t.Run("lists_a_row_per_payee", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--type", "payee-variants"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--type", "payee-variants"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -881,7 +916,8 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 	})
 
 	t.Run("json_gives_the_item_its_payee_and_count_and_null_transaction_fields", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "payee-variants"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "payee-variants"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -927,16 +963,18 @@ func syncSimilarCategories(t *testing.T, home string) (int64, int64) {
 		txn := b.Transaction(v9fixture.TransactionRow{Account: chequingPK, Amount: amount, PostedDate: &day})
 		b.Entry(v9fixture.EntryRow{Parent: txn, Amount: amount, CategoryTag: category})
 	}
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return groceriesPK, groceryPK
 }
 
 func Test_run_findings_reports_similar_categories(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	groceriesPK, groceryPK := syncSimilarCategories(t, home)
 
 	t.Run("lists_a_row_per_category", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--type", "similar-categories"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--type", "similar-categories"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -954,7 +992,8 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 	})
 
 	t.Run("json_gives_the_item_its_category_and_splits_and_null_transaction_fields", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "similar-categories"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "similar-categories"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -1012,16 +1051,18 @@ func syncUnlinkedPairs(t *testing.T, home string) unlinkedPairs {
 	b.Entry(v9fixture.EntryRow{Parent: p.outSmall, Amount: "-75.00"})
 	p.inSmall = b.Transaction(v9fixture.TransactionRow{Account: visaPK, Amount: "75.00", PostedDate: &inDay})
 	b.Entry(v9fixture.EntryRow{Parent: p.inSmall, Amount: "75.00"})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return p
 }
 
 func Test_run_findings_reports_unlinked_transfer_pairs(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	p := syncUnlinkedPairs(t, home)
 
 	t.Run("lists_a_pair_with_its_category_cells", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--type", "unlinked-transfer"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--type", "unlinked-transfer"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -1039,7 +1080,8 @@ Ignore a finding by adding its id to findings.ignore in %[5]s; see quarry findin
 	})
 
 	t.Run("json_gives_the_item_its_category_path_or_null", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "unlinked-transfer"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "unlinked-transfer"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -1082,16 +1124,18 @@ func syncUnusedCategories(t *testing.T, home string) (int64, int64, int64) {
 	day := time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
 	txn := b.Transaction(v9fixture.TransactionRow{Account: chequingPK, Amount: "-3.01", PostedDate: &day})
 	b.Entry(v9fixture.EntryRow{Parent: txn, Amount: "-3.01", CategoryTag: foodPK})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return parkingPK, vacationPK, hotelPK
 }
 
 func Test_run_findings_reports_unused_categories(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	parkingPK, vacationPK, hotelPK := syncUnusedCategories(t, home)
 
 	t.Run("lists_them_with_their_subcategory_count", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -1105,7 +1149,8 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 	})
 
 	t.Run("json_gives_the_item_its_category_and_null_everything_else", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "unused-category"})
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "unused-category"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -1136,18 +1181,19 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 }
 
 func Test_run_findings_lists_an_unclassified_account_until_the_config_classifies_it(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Questrade TFSA", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	accountID := fmt.Sprintf("acct-%d", brokeragePK)
 	var before, after bytes.Buffer
 	var stderr bytes.Buffer
 
-	require.Equal(t, 0, run(context.Background(), []string{"findings"}, &before, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"findings"}, &before, &stderr), stderr.String())
 	writeConfig(t, home, fmt.Sprintf("[accounts]\nregistered = [%q]\n", accountID))
-	require.Equal(t, 0, run(context.Background(), []string{"findings"}, &after, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"findings"}, &after, &stderr), stderr.String())
 
 	assert.Equal(t, fmt.Sprintf(`Unclassified investment accounts (1): list each account's id (acct-…) in accounts.registered or accounts.non-registered in %s; see quarry findings --help
   unclassified-account:%s  Questrade TFSA  brokerage, CAD
@@ -1161,12 +1207,13 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 }
 
 func Test_run_findings_json_reports_an_unclassified_account_without_found_or_fixed_times(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Questrade TFSA", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings", "--json", "--type", "unclassified-account"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings", "--json", "--type", "unclassified-account"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -1195,7 +1242,8 @@ func Test_run_findings_json_reports_an_unclassified_account_without_found_or_fix
 }
 
 func Test_run_findings_leaves_investment_cash_rows_out_of_duplicate_and_unlinked_transfer(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Brokerage", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
@@ -1228,11 +1276,11 @@ func Test_run_findings_leaves_investment_cash_rows_out_of_duplicate_and_unlinked
 	controlDuplicateSecond := register(chequingPK, day(16), "-40.00")
 	controlOut := register(savingsPK, day(20), "-75.00")
 	controlIn := register(visaPK, day(21), "75.00")
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 
 	findingIDs := func(typ string) []string {
 		var stdout, stderr bytes.Buffer
-		require.Equal(t, 0, run(context.Background(), []string{"findings", "--json", "--type", typ}, &stdout, &stderr), stderr.String())
+		require.Equal(t, 0, runIn(context.Background(), home, []string{"findings", "--json", "--type", typ}, &stdout, &stderr), stderr.String())
 		var doc struct {
 			Findings []struct {
 				ID string `json:"id"`
@@ -1254,9 +1302,11 @@ const sharesWithoutCostClause = "enter what each one cost on its Add Shares tran
 	"then run quarry sync; until then quarry acb counts those shares at no cost"
 
 func Test_run_findings_lists_shares_added_with_no_cost_as_status_sync_and_mcp_count_them(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	const addShares = int64(2)
 	var syncLine, emptyCostID, zeroCostID string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, home string) {
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, home string) {
 		t.Helper()
 		b := v9fixture.NewBuilder()
 		marginPK := b.Account(v9fixture.AccountRow{Name: "Questrade Margin", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
@@ -1281,9 +1331,9 @@ func Test_run_findings_lists_shares_added_with_no_cost_as_status_sync_and_mcp_co
 	})
 	var findingsOut, statusOut, typeOut, stderr bytes.Buffer
 
-	require.Equal(t, 0, run(ctx, []string{"findings"}, &findingsOut, &stderr), stderr.String())
-	require.Equal(t, 0, run(ctx, []string{"status"}, &statusOut, &stderr), stderr.String())
-	typeExit := run(ctx, []string{"findings", "--type", "shares-without-cost"}, &typeOut, &stderr)
+	require.Equal(t, 0, runIn(ctx, home, []string{"findings"}, &findingsOut, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(ctx, home, []string{"status"}, &statusOut, &stderr), stderr.String())
+	typeExit := runIn(ctx, home, []string{"findings", "--type", "shares-without-cost"}, &typeOut, &stderr)
 	syncStatus := readSyncStatus(ctx, t, peer)
 	result := callDataQuality(ctx, t, peer, map[string]any{})
 	require.False(t, result.IsError, textOf(result))
@@ -1306,7 +1356,8 @@ Ignore a finding by adding its id to findings.ignore in %s; see quarry findings 
 }
 
 func Test_run_status_json_counts_an_ignored_shares_without_cost_as_ignored(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	marginPK := b.Account(v9fixture.AccountRow{Name: "Questrade Margin", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 	xeqtPK := b.Security(v9fixture.SecurityRow{Name: "XEQT", Ticker: "XEQT", Currency: "CAD"})
@@ -1318,15 +1369,17 @@ func Test_run_status_json_counts_an_ignored_shares_without_cost_as_ignored(t *te
 	writeConfig(t, home, fmt.Sprintf("[accounts]\nnon-registered = [\"acct-%d\"]\n[findings]\nignore = [\"shares-without-cost:itxn-%d\"]\n", marginPK, addPK))
 	syncFindingsBundleIn(t, home, "Documents", b)
 
-	got := statusFindings(t)
+	got := statusFindings(t, home)
 
 	require.NotNil(t, got.Findings.Ignored)
 	assert.Equal(t, []int{0, 1}, []int{got.Findings.Open, *got.Findings.Ignored})
 }
 
 func Test_run_status_sync_and_mcp_agree_on_an_unclassified_account_count(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	var syncLine string
-	ctx, peer := newStatusPeer(t, func(t *testing.T, home string) {
+	ctx, peer := newStatusPeerIn(t, home, func(t *testing.T, home string) {
 		t.Helper()
 		b := v9fixture.NewBuilder()
 		listedPK := b.Account(v9fixture.AccountRow{Name: "Questrade TFSA", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
@@ -1336,7 +1389,7 @@ func Test_run_status_sync_and_mcp_agree_on_an_unclassified_account_count(t *test
 		syncLine = syncFindingsBundleIn(t, home, "Documents", b)
 	})
 	var statusOut, stderr bytes.Buffer
-	require.Equal(t, 0, run(ctx, []string{"status"}, &statusOut, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(ctx, home, []string{"status"}, &statusOut, &stderr), stderr.String())
 
 	syncStatus := readSyncStatus(ctx, t, peer)
 	result := callDataQuality(ctx, t, peer, map[string]any{})

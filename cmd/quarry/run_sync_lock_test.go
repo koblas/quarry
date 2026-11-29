@@ -24,7 +24,7 @@ import (
 const lockHeldSyncLine = "quarry: another quarry sync or quarry snapshots prune is running, so this sync changed nothing; " +
 	"run the command again once that one finishes\n"
 
-// lockedStore is a quarry folder under the test's HOME that holds a sentinel store
+// lockedStore is a quarry folder under home that holds a sentinel store
 // and a lock another writer holds until the test ends.
 type lockedStore struct {
 	home      string
@@ -33,10 +33,10 @@ type lockedStore struct {
 	sentinel  []byte
 }
 
-// sentinelStoreOf points HOME at a fresh quarry folder holding a store of the sentinel text and no lock file.
+// sentinelStoreOf makes a fresh home with a quarry folder holding a store of the sentinel text and no lock file.
 func sentinelStoreOf(tb testing.TB, sentinel string) lockedStore {
 	tb.Helper()
-	home := newHome(tb)
+	home := newTestHome(tb)
 	quarryDir := storeDirUnder(home)
 	require.NoError(tb, os.MkdirAll(quarryDir, 0o700))
 	storePath := filepath.Join(quarryDir, "quarry.duckdb")
@@ -44,7 +44,7 @@ func sentinelStoreOf(tb testing.TB, sentinel string) lockedStore {
 	return lockedStore{home: home, quarryDir: quarryDir, storePath: storePath, sentinel: []byte(sentinel)}
 }
 
-// holdLockedStore points HOME at a fresh quarry folder holding a sentinel store, and holds its lock.
+// holdLockedStore makes a fresh home with a quarry folder holding a sentinel store, and holds its lock.
 func holdLockedStore(t *testing.T) lockedStore {
 	t.Helper()
 	locked := sentinelStoreOf(t, "previous store bytes, untouched while another writer holds the lock")
@@ -66,14 +66,17 @@ func (l lockedStore) requireUntouched(t *testing.T) {
 }
 
 func Test_run_sync_refuses_while_another_writer_holds_the_lock(t *testing.T) {
+	t.Parallel()
 	for _, c := range outputCells {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			locked := holdLockedStore(t)
+			home := locked.home
 			b := v9fixture.NewBuilder()
 			b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 			bundle := b.WriteBundle(t, filepath.Join(locked.home, "Documents"))
 
-			exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"sync", "--quicken", bundle.Dir}, c.flag...))
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"sync", "--quicken", bundle.Dir}, c.flag...))
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -84,11 +87,14 @@ func Test_run_sync_refuses_while_another_writer_holds_the_lock(t *testing.T) {
 }
 
 func Test_run_sync_from_refuses_on_the_lock_before_resolving_the_snapshot(t *testing.T) {
+	t.Parallel()
 	for _, c := range outputCells {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			locked := holdLockedStore(t)
+			home := locked.home
 
-			exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"sync", "--from", "20990101T000000Z"}, c.flag...))
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"sync", "--from", "20990101T000000Z"}, c.flag...))
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -99,6 +105,7 @@ func Test_run_sync_from_refuses_on_the_lock_before_resolving_the_snapshot(t *tes
 }
 
 func Test_run_sync_refuses_on_the_lock_before_looking_for_the_quicken_file(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name       string
 		config     string
@@ -119,10 +126,12 @@ func Test_run_sync_refuses_on_the_lock_before_looking_for_the_quicken_file(t *te
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			locked := holdLockedStore(t)
+			home := locked.home
 			writeConfig(t, locked.home, c.config)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, c.wantCode, exitCode)
 			assert.Empty(t, stdout.String())
@@ -142,6 +151,7 @@ func (r *recordingLocker) Acquire(context.Context) (func(), error) {
 }
 
 func Test_run_sync_releases_the_lock_when_it_returns(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name     string
 		arrange  func(t *testing.T, home string)
@@ -156,11 +166,12 @@ func Test_run_sync_releases_the_lock_when_it_returns(t *testing.T) {
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			c.arrange(t, home)
 			locker := &recordingLocker{}
-			env := testEnv(io.Discard, io.Discard)
-			build := newServerFactory(env.BuildInfo, os.UserHomeDir, fixedRates())
+			env := testEnvIn(home, io.Discard, io.Discard)
+			build := newServerFactory(env.BuildInfo, homeAt(home), fixedRates())
 			env.NewServer = func(ctx context.Context, opts ...snapshot.Option) (*snapshot.Server, error) {
 				return build(ctx, append(opts, snapshot.WithLocker(locker))...)
 			}
@@ -175,14 +186,15 @@ func Test_run_sync_releases_the_lock_when_it_returns(t *testing.T) {
 }
 
 func Test_run_sync_proceeds_past_a_lock_left_by_an_earlier_run(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name   string
 		before func(t *testing.T, home string)
 	}{
-		{name: "an earlier sync in the same process", before: func(t *testing.T, _ string) {
+		{name: "an earlier sync in the same process", before: func(t *testing.T, home string) {
 			t.Helper()
 			var stdout, stderr bytes.Buffer
-			require.Equal(t, 0, run(context.Background(), []string{"sync"}, &stdout, &stderr), stderr.String())
+			require.Equal(t, 0, runIn(context.Background(), home, []string{"sync"}, &stdout, &stderr), stderr.String())
 		}},
 		{name: "a lock file left by an acquire and release", before: func(t *testing.T, home string) {
 			t.Helper()
@@ -195,11 +207,12 @@ func Test_run_sync_proceeds_past_a_lock_left_by_an_earlier_run(t *testing.T) {
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeStatusFixtureBundle(t, home)
 			c.before(t, home)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 			assert.Equal(t, 0, exitCode, stderr.String())
 			assert.NotEmpty(t, stdout.String())
@@ -208,10 +221,11 @@ func Test_run_sync_proceeds_past_a_lock_left_by_an_earlier_run(t *testing.T) {
 }
 
 func Test_run_sync_creates_the_quarry_folder_0700_and_its_lock_file_0600(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	dirInfo, err := os.Stat(storeDirUnder(home))
@@ -224,6 +238,7 @@ func Test_run_sync_creates_the_quarry_folder_0700_and_its_lock_file_0600(t *test
 }
 
 func Test_run_status_reports_while_a_sync_holds_the_lock(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name string
 		args []string
@@ -235,15 +250,16 @@ func Test_run_status_reports_while_a_sync_holds_the_lock(t *testing.T) {
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
-			syncBundle(t, writeStatusFixtureBundle(t, home))
+			t.Parallel()
+			home := newTestHome(t)
+			syncBundleIn(t, home, writeStatusFixtureBundle(t, home))
 			var unlockedOut, unlockedErr bytes.Buffer
-			require.Equal(t, 0, run(context.Background(), c.args, &unlockedOut, &unlockedErr), unlockedErr.String())
+			require.Equal(t, 0, runIn(context.Background(), home, c.args, &unlockedOut, &unlockedErr), unlockedErr.String())
 			release, err := lockfile.New(filepath.Join(storeDirUnder(home), "quarry.lock"), lockfile.ModeSync).Acquire(context.Background())
 			require.NoError(t, err)
 			t.Cleanup(release)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())
@@ -309,21 +325,24 @@ func unusableLockRows() []unusableLockRow {
 	}
 }
 
-// newSentinelStore points HOME at a quarry folder holding a sentinel store and no lock file.
+// newSentinelStore makes a fresh home with a quarry folder holding a sentinel store and no lock file.
 func newSentinelStore(t *testing.T) lockedStore {
 	t.Helper()
 	return sentinelStoreOf(t, "previous store bytes, untouched while the lock file is unusable")
 }
 
 func Test_run_sync_refuses_an_unusable_lock_file_with_a_fix(t *testing.T) {
+	t.Parallel()
 	for _, row := range unusableLockRows() {
 		for _, cell := range outputCells {
 			t.Run(row.name+" "+cell.name, func(t *testing.T) {
+				t.Parallel()
 				locked := newSentinelStore(t)
+				home := locked.home
 				writeStatusFixtureBundle(t, locked.home)
 				row.arrange(t, locked.home, locked.quarryDir)
 
-				exitCode, stdout, stderr := runQuarry(t, append([]string{"sync"}, cell.flag...)...)
+				exitCode, stdout, stderr := runQuarry(t, home, append([]string{"sync"}, cell.flag...)...)
 
 				assert.Equal(t, 1, exitCode)
 				assert.Empty(t, stdout)
@@ -335,16 +354,18 @@ func Test_run_sync_refuses_an_unusable_lock_file_with_a_fix(t *testing.T) {
 }
 
 func Test_run_sync_refuses_with_a_fix_when_it_cannot_create_the_folder_for_its_lock(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			skipAsRoot(t)
-			home := newHome(t)
+			home := newTestHome(t)
 			writeStatusFixtureBundle(t, home)
 			library := filepath.Join(home, "Library")
 			require.NoError(t, os.Mkdir(library, 0o500))
 			t.Cleanup(func() { assert.NoError(t, os.Chmod(library, 0o700)) })
 
-			exitCode, stdout, stderr := runQuarry(t, append([]string{"sync"}, cell.flag...)...)
+			exitCode, stdout, stderr := runQuarry(t, home, append([]string{"sync"}, cell.flag...)...)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -360,7 +381,7 @@ func Test_run_sync_refuses_with_a_fix_when_it_cannot_create_the_folder_for_its_l
 func runWithoutConfigFile(t *testing.T, home string, args ...string) (int, string, string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.LoadConfig = func(string) (config.Config, error) {
 		return config.Load(home, filepath.Join(home, "absent.toml"))
 	}
@@ -369,9 +390,11 @@ func runWithoutConfigFile(t *testing.T, home string, args ...string) (int, strin
 }
 
 func Test_run_sync_lock_refuses_a_quarry_folder_that_is_a_file_naming_the_folder(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeStatusFixtureBundle(t, home)
 			quarryDir := storeDirUnder(home)
 			require.NoError(t, os.MkdirAll(filepath.Dir(quarryDir), 0o700))
@@ -390,8 +413,10 @@ func Test_run_sync_lock_refuses_a_quarry_folder_that_is_a_file_naming_the_folder
 }
 
 func Test_run_sync_lock_refuses_a_quarry_folder_it_cannot_search_naming_the_folder_and_its_reason(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			skipAsRoot(t)
 			locked := newSentinelStore(t)
 			writeStatusFixtureBundle(t, locked.home)
@@ -412,12 +437,15 @@ func Test_run_sync_lock_refuses_a_quarry_folder_it_cannot_search_naming_the_fold
 
 // Needs runWith: the flock fault is a Locker option, not a state the filesystem can be put in.
 func Test_run_sync_refuses_when_the_disk_cannot_take_a_lock_with_a_fix(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			locked := newSentinelStore(t)
+			home := locked.home
 			writeStatusFixtureBundle(t, locked.home)
 			var stdout, stderr bytes.Buffer
-			env := testEnv(&stdout, &stderr)
+			env := testEnvIn(home, &stdout, &stderr)
 			build := env.NewServer
 			notSupported := lockfile.WithFlock(func(int, int) error { return syscall.ENOTSUP })
 			env.NewServer = func(ctx context.Context, opts ...snapshot.Option) (*snapshot.Server, error) {
@@ -438,19 +466,22 @@ func Test_run_sync_refuses_when_the_disk_cannot_take_a_lock_with_a_fix(t *testin
 
 // The sync runs on its own goroutine: a lock file that blocks the open must fail the test, not hang it.
 func Test_run_sync_refuses_a_fifo_lock_file_without_hanging(t *testing.T) {
+	t.Parallel()
 	type result struct {
 		exitCode       int
 		stdout, stderr string
 	}
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			locked := newSentinelStore(t)
+			home := locked.home
 			writeStatusFixtureBundle(t, locked.home)
 			require.NoError(t, syscall.Mkfifo(lockPathUnder(locked.quarryDir), 0o600))
 			done := make(chan result, 1)
 
 			go func() {
-				exitCode, stdout, stderr := runQuarry(t, append([]string{"sync"}, cell.flag...)...)
+				exitCode, stdout, stderr := runQuarry(t, home, append([]string{"sync"}, cell.flag...)...)
 				done <- result{exitCode, stdout, stderr}
 			}()
 
@@ -468,12 +499,14 @@ func Test_run_sync_refuses_a_fifo_lock_file_without_hanging(t *testing.T) {
 }
 
 func Test_run_sync_locks_a_read_only_lock_file_and_leaves_its_mode(t *testing.T) {
+	t.Parallel()
 	locked := newSentinelStore(t)
+	home := locked.home
 	writeStatusFixtureBundle(t, locked.home)
 	lockPath := lockPathUnder(locked.quarryDir)
 	require.NoError(t, os.WriteFile(lockPath, nil, 0o400))
 
-	exitCode, _, stderr := runQuarry(t, "sync")
+	exitCode, _, stderr := runQuarry(t, home, "sync")
 
 	require.Equal(t, 0, exitCode, stderr)
 	info, err := os.Stat(lockPath)

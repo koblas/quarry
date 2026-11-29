@@ -25,6 +25,7 @@ type sharedDocumentRun struct {
 // Byte-for-byte on purpose: JSONEq pins elsewhere stay green when a document's
 // key order changes, and these three documents are shared across surfaces.
 func Test_run_prints_the_sql_status_and_findings_documents_byte_for_byte(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		setup func(t *testing.T, home string) sharedDocumentRun
@@ -37,7 +38,7 @@ func Test_run_prints_the_sql_status_and_findings_documents_byte_for_byte(t *test
 		{name: "status --json with an unreadable config has a null ignored count and an absolute-path warning", setup: func(t *testing.T, home string) sharedDocumentRun {
 			t.Helper()
 			bundle := writeStatusFixtureBundle(t, home)
-			syncBundle(t, bundle)
+			syncBundleIn(t, home, bundle)
 			writeConfig(t, home, "[snapshots]\nkeep = 0\n")
 			snapshotsDir := filepath.Join(storeDirUnder(home), "snapshots")
 			snapshotPath := onlyFileWithSuffix(t, snapshotsDir, ".sqlite")
@@ -50,7 +51,7 @@ func Test_run_prints_the_sql_status_and_findings_documents_byte_for_byte(t *test
 				} `json:"snapshot"`
 			}
 			require.NoError(t, json.Unmarshal(raw, &manifest))
-			builtAt := storeBuiltAt(t)
+			builtAt := storeBuiltAt(t, home)
 			return sharedDocumentRun{
 				args: []string{"status", "--json"},
 				stdout: fmt.Sprintf(statusUnreadableConfigDocument, storePathUnder(home), builtAt, snapshotID(snapshotPath),
@@ -77,10 +78,11 @@ func Test_run_prints_the_sql_status_and_findings_documents_byte_for_byte(t *test
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			want := c.setup(t, home)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), want.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, want.args)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, want.stdout, stdout.String())
@@ -89,11 +91,11 @@ func Test_run_prints_the_sql_status_and_findings_documents_byte_for_byte(t *test
 	}
 }
 
-// storeBuiltAt is the built_at status --json prints for the store under $HOME.
-func storeBuiltAt(t *testing.T) string {
+// storeBuiltAt is the built_at status --json prints for the store under home.
+func storeBuiltAt(t *testing.T, home string) string {
 	t.Helper()
 	var stdout bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"status", "--json"}, &stdout, &bytes.Buffer{}))
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"status", "--json"}, &stdout, &bytes.Buffer{}))
 	var got struct {
 		Store struct {
 			BuiltAt string `json:"built_at"`

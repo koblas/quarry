@@ -37,6 +37,20 @@ const testHome = "/quarry-test-home-that-does-not-exist"
 // testQuarryBinary is the path testEnv reports for the running quarry, outside $TMPDIR.
 const testQuarryBinary = "/opt/quarry-test/bin/quarry"
 
+// realHome is the $HOME the test binary started with, before TestMain replaced it.
+var realHome string
+
+// TestMain points $HOME at a path that does not exist, so a test still reading the process's home
+// fails instead of reaching the real one, and fixes the local zone so every Taken time prints in EDT.
+func TestMain(m *testing.M) {
+	realHome, _ = os.UserHomeDir()
+	if err := os.Setenv("HOME", testHome); err != nil {
+		panic(err)
+	}
+	time.Local = time.FixedZone("EDT", -4*60*60) //nolint:gosmopolitan // the Taken column prints the local zone
+	os.Exit(m.Run())
+}
+
 // errHomeUnset is what homeAt("") fails with: os.UserHomeDir's error when $HOME is unset.
 var errHomeUnset = errors.New("$HOME is not defined")
 
@@ -57,12 +71,6 @@ func newTestHome(tb testing.TB) string {
 	return tb.TempDir()
 }
 
-// testEnv is testEnvWith over the process's own $HOME. It is for the tests that must stay serial;
-// every other test uses testEnvIn.
-func testEnv(stdout, stderr io.Writer) cli.Env {
-	return testEnvWith(os.UserHomeDir, stdout, stderr)
-}
-
 // testEnvIn is the test wiring over home ("" for an unset $HOME): testEnvWith(homeAt(home)).
 func testEnvIn(home string, stdout, stderr io.Writer) cli.Env {
 	return testEnvWith(homeAt(home), stdout, stderr)
@@ -81,11 +89,6 @@ func testEnvWith(lookup homeLookup, stdout, stderr io.Writer) cli.Env {
 	env.Home = testHome
 	env.Executable = func() (string, error) { return testQuarryBinary, nil }
 	return env
-}
-
-// run is the command line over testEnv: what runProcess is over the real wiring.
-func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
-	return runWith(ctx, args, testEnv(stdout, stderr))
 }
 
 // runIn is run over testEnvIn(home).

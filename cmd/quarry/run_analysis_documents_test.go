@@ -24,12 +24,14 @@ type analysisRun struct {
 // Byte-for-byte on purpose: the recurring and anomalies pins decode their JSON and
 // ignore key order, and these four reports are rendered by more than one surface.
 func Test_run_prints_spend_cashflow_recurring_and_anomalies_byte_for_byte(t *testing.T) {
+	t.Parallel()
 	for _, c := range analysisRuns() {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			c.store(t, home)
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, c.stdout, stdout.String())

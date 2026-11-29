@@ -53,10 +53,10 @@ func fiveSnapshots() []snapshotFixture {
 }
 
 // runPrune runs quarry snapshots prune with args, returning its exit code, stdout and stderr.
-func runPrune(t *testing.T, args ...string) (int, string, string) {
+func runPrune(t *testing.T, home string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	exitCode := run(context.Background(), append([]string{"snapshots", "prune"}, args...), &out, &errOut)
+	exitCode := runIn(context.Background(), home, append([]string{"snapshots", "prune"}, args...), &out, &errOut)
 	return exitCode, out.String(), errOut.String()
 }
 
@@ -85,12 +85,12 @@ func requireSnapshotsKept(t *testing.T, dir string, ids ...string) {
 }
 
 func Test_run_snapshots_prune_deletes_all_but_the_newest_n(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -103,9 +103,9 @@ func Test_run_snapshots_prune_deletes_all_but_the_newest_n(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_keeps_the_stores_snapshot_when_it_is_older_than_the_newest_n(t *testing.T) {
-	pinLocalZone(t)
+	t.Parallel()
 	const storeSnapshot = "20260801T120000Z"
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		pruneFixture(storeSnapshot, keptBytes, time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)),
 		pruneFixture(pruneOldest, oldestBytes, time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC)),
@@ -115,7 +115,7 @@ func Test_run_snapshots_prune_keeps_the_stores_snapshot_when_it_is_older_than_th
 	)
 	buildStoreFrom(t, home, filepath.Join(dir, storeSnapshot+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -127,11 +127,12 @@ func Test_run_snapshots_prune_keeps_the_stores_snapshot_when_it_is_older_than_th
 }
 
 func Test_run_snapshots_prune_refuses_when_the_store_cannot_be_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -142,11 +143,12 @@ func Test_run_snapshots_prune_refuses_when_the_store_cannot_be_read(t *testing.T
 }
 
 func Test_run_snapshots_prune_refuses_keep_0_as_a_usage_error(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "0")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "0")
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout)
@@ -167,13 +169,13 @@ func refusingRemove(refused string) func(string) error {
 
 // Needs runWith: the one file that cannot be deleted is a Server option, not a folder mode.
 func Test_run_snapshots_prune_reports_each_snapshot_it_could_not_delete_and_exits_1(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	five := fiveSnapshots()
 	dir := writeSnapshots(t, home, five[0], five[1], five[4])
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.NewSnapshots = func(context.Context, string) (*snapshot.Server, error) {
 		return snapshot.NewServer(
 			snapshot.WithSnapshotDir(snapshotsDirUnder(home)),
@@ -195,10 +197,11 @@ func Test_run_snapshots_prune_reports_each_snapshot_it_could_not_delete_and_exit
 }
 
 func Test_run_snapshots_prune_with_nothing_beyond_the_default_cap_deletes_nothing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -207,11 +210,12 @@ func Test_run_snapshots_prune_with_nothing_beyond_the_default_cap_deletes_nothin
 }
 
 func Test_run_snapshots_prune_refuses_a_snapshots_keep_below_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshots.keep = 0\n")
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -220,11 +224,12 @@ func Test_run_snapshots_prune_refuses_a_snapshots_keep_below_one(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_refuses_a_malformed_config_with_nothing_deleted(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "[snapshots\nkeep = 24\n")
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -233,6 +238,7 @@ func Test_run_snapshots_prune_refuses_a_malformed_config_with_nothing_deleted(t 
 }
 
 func Test_run_snapshots_prune_refuses_a_bad_config_value_with_nothing_deleted(t *testing.T) {
+	t.Parallel()
 	cases := append([]badConfigValue{
 		{
 			name: "keep of zero", content: "snapshots.keep = 0\n",
@@ -246,11 +252,12 @@ func Test_run_snapshots_prune_refuses_a_bad_config_value_with_nothing_deleted(t 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			writeConfig(t, home, c.content)
 
-			exitCode, stdout, stderr := runPrune(t)
+			exitCode, stdout, stderr := runPrune(t, home)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -261,11 +268,12 @@ func Test_run_snapshots_prune_refuses_a_bad_config_value_with_nothing_deleted(t 
 }
 
 func Test_run_snapshots_prune_refuses_a_config_it_cannot_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	require.NoError(t, os.MkdirAll(filepath.Join(storeDirUnder(home), "config.toml"), 0o700))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -274,11 +282,12 @@ func Test_run_snapshots_prune_refuses_a_config_it_cannot_read(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_refuses_a_bad_config_even_when_keep_is_given(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshots.keep = 0\n")
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -287,11 +296,12 @@ func Test_run_snapshots_prune_refuses_a_bad_config_even_when_keep_is_given(t *te
 }
 
 func Test_run_snapshots_prune_keep_0_is_a_usage_error_beside_a_broken_config(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshots.keep = 0\n")
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "0")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "0")
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout)
@@ -301,11 +311,12 @@ func Test_run_snapshots_prune_keep_0_is_a_usage_error_beside_a_broken_config(t *
 }
 
 func Test_run_snapshots_prune_never_looks_for_the_quicken_path_it_is_configured_with(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "quicken.path = \"~/Books/Missing.quicken\"\n")
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -314,12 +325,13 @@ func Test_run_snapshots_prune_never_looks_for_the_quicken_path_it_is_configured_
 }
 
 func Test_run_snapshots_prune_prints_config_warnings_before_its_own_stderr(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -329,12 +341,12 @@ func Test_run_snapshots_prune_prints_config_warnings_before_its_own_stderr(t *te
 }
 
 func Test_run_snapshots_prune_prints_only_the_config_warning_on_stderr_after_a_successful_run(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n", stderr)
@@ -346,11 +358,12 @@ func Test_run_snapshots_prune_prints_only_the_config_warning_on_stderr_after_a_s
 }
 
 func Test_run_snapshots_prune_prints_config_warnings_before_its_failed_delete_lines(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, _, stderr := runPruneRemoving(context.Background(), t, refusingRemove(pruneOldest+".sqlite"), "--keep", "3")
+	exitCode, _, stderr := runPruneRemoving(context.Background(), t, home, refusingRemove(pruneOldest+".sqlite"), "--keep", "3")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n"+
@@ -364,13 +377,13 @@ func snapshotsKeepConfig(keep int) string {
 }
 
 func Test_run_snapshots_prune_uses_snapshots_keep_when_keep_is_not_given(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	writeConfig(t, home, snapshotsKeepConfig(3))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -383,6 +396,7 @@ func Test_run_snapshots_prune_uses_snapshots_keep_when_keep_is_not_given(t *test
 }
 
 func Test_run_snapshots_prune_keep_flag_overrides_snapshots_keep(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		configKeep int
@@ -415,12 +429,12 @@ func Test_run_snapshots_prune_keep_flag_overrides_snapshots_keep(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			writeConfig(t, home, snapshotsKeepConfig(c.configKeep))
 
-			exitCode, stdout, stderr := runPrune(t, "--keep", c.flagKeep)
+			exitCode, stdout, stderr := runPrune(t, home, "--keep", c.flagKeep)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Equal(t, c.stdout, stdout)
@@ -431,11 +445,12 @@ func Test_run_snapshots_prune_keep_flag_overrides_snapshots_keep(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_when_snapshots_keep_equals_the_snapshot_count(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, snapshotsKeepConfig(5))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -444,12 +459,12 @@ func Test_run_snapshots_prune_says_nothing_to_delete_when_snapshots_keep_equals_
 }
 
 func Test_run_snapshots_prune_deletes_exactly_the_oldest_when_snapshots_keep_is_one_below_the_count(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, snapshotsKeepConfig(4))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -461,12 +476,12 @@ func Test_run_snapshots_prune_deletes_exactly_the_oldest_when_snapshots_keep_is_
 }
 
 func Test_run_snapshots_prune_accepts_snapshots_keep_of_one(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, snapshotsKeepConfig(1))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -481,12 +496,12 @@ func Test_run_snapshots_prune_accepts_snapshots_keep_of_one(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_dry_run_lists_what_it_would_delete_and_deletes_nothing(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--dry-run")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -498,11 +513,12 @@ func Test_run_snapshots_prune_dry_run_lists_what_it_would_delete_and_deletes_not
 }
 
 func Test_run_snapshots_prune_dry_run_refuses_when_the_store_cannot_be_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1", "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1", "--dry-run")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -511,13 +527,13 @@ func Test_run_snapshots_prune_dry_run_refuses_when_the_store_cannot_be_read(t *t
 }
 
 func Test_run_snapshots_prune_dry_run_uses_snapshots_keep(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	writeConfig(t, home, snapshotsKeepConfig(3))
 
-	exitCode, stdout, stderr := runPrune(t, "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--dry-run")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -529,11 +545,12 @@ func Test_run_snapshots_prune_dry_run_uses_snapshots_keep(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_dry_run_refuses_a_bad_config(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshots.keep = 0\n")
 
-	exitCode, stdout, stderr := runPrune(t, "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--dry-run")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -542,10 +559,11 @@ func Test_run_snapshots_prune_dry_run_refuses_a_bad_config(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_dry_run_says_nothing_to_delete_within_the_cap(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 
-	exitCode, stdout, stderr := runPrune(t, "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--dry-run")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -554,9 +572,9 @@ func Test_run_snapshots_prune_dry_run_says_nothing_to_delete_within_the_cap(t *t
 }
 
 func Test_run_snapshots_prune_dry_run_names_the_stores_snapshot_when_it_lies_beyond_the_newest_n(t *testing.T) {
-	pinLocalZone(t)
+	t.Parallel()
 	const storeSnapshot = "20260801T120000Z"
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home,
 		pruneFixture(storeSnapshot, keptBytes, time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC)),
 		pruneFixture(pruneOldest, oldestBytes, time.Date(2026, 9, 27, 14, 30, 5, 0, time.UTC)),
@@ -566,7 +584,7 @@ func Test_run_snapshots_prune_dry_run_names_the_stores_snapshot_when_it_lies_bey
 	)
 	buildStoreFrom(t, home, filepath.Join(dir, storeSnapshot+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--dry-run")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -577,8 +595,9 @@ func Test_run_snapshots_prune_dry_run_names_the_stores_snapshot_when_it_lies_bey
 }
 
 func Test_run_snapshots_prune_dry_run_reports_a_folder_it_cannot_read(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	require.NoError(t, os.Chmod(dir, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
@@ -588,7 +607,7 @@ func Test_run_snapshots_prune_dry_run_reports_a_folder_it_cannot_read(t *testing
 		return nil
 	}
 
-	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, spy, "--dry-run")
+	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, home, spy, "--dry-run")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -597,12 +616,13 @@ func Test_run_snapshots_prune_dry_run_reports_a_folder_it_cannot_read(t *testing
 }
 
 func Test_run_snapshots_prune_dry_run_is_interrupted_before_the_store_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exitCode, stdout, stderr := runCapture(ctx, []string{"snapshots", "prune", "--keep", "1", "--dry-run"})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"snapshots", "prune", "--keep", "1", "--dry-run"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -611,6 +631,7 @@ func Test_run_snapshots_prune_dry_run_is_interrupted_before_the_store_read(t *te
 }
 
 func Test_run_snapshots_prune_dry_run_counts_the_cap_exactly(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		keep string
@@ -621,12 +642,12 @@ func Test_run_snapshots_prune_dry_run_counts_the_cap_exactly(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-			exitCode, stdout, stderr := runPrune(t, "--keep", c.keep, "--dry-run")
+			exitCode, stdout, stderr := runPrune(t, home, "--keep", c.keep, "--dry-run")
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Equal(t, c.want, stdout)
@@ -652,12 +673,10 @@ func thirteenSnapshots() []snapshotFixture {
 }
 
 // runPruneRemoving runs quarry snapshots prune with args under ctx, its Server removing files through remove.
-func runPruneRemoving(ctx context.Context, t *testing.T, remove func(string) error, args ...string) (int, string, string) {
+func runPruneRemoving(ctx context.Context, t *testing.T, home string, remove func(string) error, args ...string) (int, string, string) {
 	t.Helper()
-	home, err := os.UserHomeDir()
-	require.NoError(t, err)
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.NewSnapshots = func(context.Context, string) (*snapshot.Server, error) {
 		return snapshot.NewServer(
 			snapshot.WithSnapshotDir(snapshotsDirUnder(home)),
@@ -685,11 +704,12 @@ func cancellingRemove(cancel context.CancelFunc, trigger, refused string) func(s
 }
 
 func Test_run_snapshots_prune_without_keep_deletes_beyond_the_newest_12(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, thirteenSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, "20260913T090000Z.sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -701,11 +721,11 @@ func Test_run_snapshots_prune_without_keep_deletes_beyond_the_newest_12(t *testi
 }
 
 func Test_run_snapshots_prune_protects_nothing_when_there_is_no_store(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -717,6 +737,7 @@ func Test_run_snapshots_prune_protects_nothing_when_there_is_no_store(t *testing
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_beside_an_unreadable_store(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -727,11 +748,12 @@ func Test_run_snapshots_prune_says_nothing_to_delete_beside_an_unreadable_store(
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			writeNonDuckDBStore(t, home)
 
-			exitCode, stdout, stderr := runPrune(t, c.args...)
+			exitCode, stdout, stderr := runPrune(t, home, c.args...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -742,10 +764,11 @@ func Test_run_snapshots_prune_says_nothing_to_delete_beside_an_unreadable_store(
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_within_the_newest_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()[0])
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -754,11 +777,12 @@ func Test_run_snapshots_prune_says_nothing_to_delete_within_the_newest_one(t *te
 }
 
 func Test_run_snapshots_prune_names_the_stores_snapshot_when_it_is_the_only_one_beyond_the_newest_n(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, thirteenSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, "20260901T090000Z.sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -767,6 +791,7 @@ func Test_run_snapshots_prune_names_the_stores_snapshot_when_it_is_the_only_one_
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_with_no_snapshots_folder(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -777,9 +802,10 @@ func Test_run_snapshots_prune_says_nothing_to_delete_with_no_snapshots_folder(t 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runPrune(t, c.args...)
+			exitCode, stdout, stderr := runPrune(t, home, c.args...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -789,7 +815,8 @@ func Test_run_snapshots_prune_says_nothing_to_delete_with_no_snapshots_folder(t 
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_when_the_only_candidate_is_already_gone(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	five := fiveSnapshots()
 	dir := writeSnapshots(t, home, five[0], five[4])
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
@@ -801,7 +828,7 @@ func Test_run_snapshots_prune_says_nothing_to_delete_when_the_only_candidate_is_
 		return err
 	}
 
-	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, vanishing, "--keep", "1")
+	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, home, vanishing, "--keep", "1")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -810,14 +837,15 @@ func Test_run_snapshots_prune_says_nothing_to_delete_when_the_only_candidate_is_
 }
 
 func Test_run_snapshots_prune_prints_one_line_per_failure_and_nothing_on_stdout_when_none_succeeded(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	require.NoError(t, os.Chmod(dir, 0o500))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -828,12 +856,13 @@ func Test_run_snapshots_prune_prints_one_line_per_failure_and_nothing_on_stdout_
 }
 
 func Test_run_snapshots_prune_says_it_was_interrupted_before_any_delete(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	ctx, cancel := context.WithCancel(context.Background())
 	cancel()
 
-	exitCode, stdout, stderr := runCapture(ctx, []string{"snapshots", "prune", "--keep", "1"})
+	exitCode, stdout, stderr := runCaptureIn(ctx, home, []string{"snapshots", "prune", "--keep", "1"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -842,6 +871,7 @@ func Test_run_snapshots_prune_says_it_was_interrupted_before_any_delete(t *testi
 }
 
 func Test_run_snapshots_prune_prints_what_it_deleted_before_the_interrupt_line(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		keep       string
@@ -872,15 +902,15 @@ func Test_run_snapshots_prune_prints_what_it_deleted_before_the_interrupt_line(t
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 			trigger := c.wantGone[0] + ".sqlite"
 
-			exitCode, stdout, stderr := runPruneRemoving(ctx, t, cancellingRemove(cancel, trigger, ""), "--keep", c.keep)
+			exitCode, stdout, stderr := runPruneRemoving(ctx, t, home, cancellingRemove(cancel, trigger, ""), "--keep", c.keep)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Equal(t, c.wantStderr, stderr)
@@ -892,15 +922,15 @@ func Test_run_snapshots_prune_prints_what_it_deleted_before_the_interrupt_line(t
 }
 
 func Test_run_snapshots_prune_prints_the_failure_line_before_the_interrupt_line(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	remove := cancellingRemove(cancel, pruneMorning+".sqlite", pruneMorning+".sqlite")
 
-	exitCode, stdout, stderr := runPruneRemoving(ctx, t, remove, "--keep", "1")
+	exitCode, stdout, stderr := runPruneRemoving(ctx, t, home, remove, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, ""+
@@ -912,12 +942,13 @@ func Test_run_snapshots_prune_prints_the_failure_line_before_the_interrupt_line(
 }
 
 func Test_run_snapshots_prune_refuses_a_store_with_no_import_history(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	editStore(t, home, "DELETE FROM import_runs")
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -926,11 +957,12 @@ func Test_run_snapshots_prune_refuses_a_store_with_no_import_history(t *testing.
 }
 
 func Test_run_snapshots_prune_refuses_a_store_of_another_format_naming_no_snapshot(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeStoreFixture(t, home, "CREATE TABLE import_runs (id BIGINT, snapshot_path VARCHAR);")
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -939,13 +971,14 @@ func Test_run_snapshots_prune_refuses_a_store_of_another_format_naming_no_snapsh
 }
 
 func Test_run_snapshots_prune_refuses_a_snapshots_folder_it_cannot_read(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	require.NoError(t, os.Chmod(dir, 0o000))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	exitCode, stdout, stderr := runPrune(t)
+	exitCode, stdout, stderr := runPrune(t, home)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -953,11 +986,12 @@ func Test_run_snapshots_prune_refuses_a_snapshots_folder_it_cannot_read(t *testi
 }
 
 func Test_run_snapshots_prune_reports_a_failed_stdout_write(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, thirteenSnapshots()...)
 	var stderr bytes.Buffer
 
-	exitCode := run(context.Background(), []string{"snapshots", "prune"}, failingWriter{err: errNoSpace}, &stderr)
+	exitCode := runIn(context.Background(), home, []string{"snapshots", "prune"}, failingWriter{err: errNoSpace}, &stderr)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, "quarry: cannot write the result to stdout: no space left on device\n", stderr.String())
@@ -1047,10 +1081,10 @@ func (c recordedClass) cannotReadPhrase(shown string) string {
 // pruneMiddle recorded as c has it; it returns the snapshots folder, the recorded path and the run's result.
 func pruneRecordedCell(t *testing.T, c recordedClass, args ...string) (string, string, int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	recorded := buildStoreFromClass(t, home, pruneMiddle, c)
-	exitCode, stdout, stderr := runPrune(t, args...)
+	exitCode, stdout, stderr := runPrune(t, home, args...)
 	return dir, recorded, exitCode, stdout, stderr
 }
 
@@ -1066,12 +1100,13 @@ func buildStoreFromUnreadable(t *testing.T, home, id string) {
 }
 
 func Test_run_snapshots_prune_refuses_when_the_recorded_snapshot_cannot_be_read(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFromUnreadable(t, home, pruneMiddle)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout)
@@ -1086,6 +1121,7 @@ type pruneMode struct {
 }
 
 func Test_run_snapshots_prune_recorded_snapshot_cells(t *testing.T) {
+	t.Parallel()
 	modes := []pruneMode{
 		{"text", []string{"--keep", "1"}},
 		{"dry run", []string{"--keep", "1", "--dry-run"}},
@@ -1095,6 +1131,7 @@ func Test_run_snapshots_prune_recorded_snapshot_cells(t *testing.T) {
 	for _, c := range unreadableRecordedClasses() {
 		for _, mode := range modes {
 			t.Run(c.name+" "+mode.name, func(t *testing.T) {
+				t.Parallel()
 				dir, _, exitCode, stdout, stderr := pruneRecordedCell(t, c, mode.args...)
 
 				assert.Equal(t, 1, exitCode)
@@ -1107,6 +1144,7 @@ func Test_run_snapshots_prune_recorded_snapshot_cells(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_deletes_beyond_the_newest_n_when_the_recorded_snapshot_stats_or_is_gone(t *testing.T) {
+	t.Parallel()
 	modes := []pruneMode{
 		{"text", []string{"--keep", "1"}},
 		{"json", []string{"--keep", "1", "--json"}},
@@ -1114,6 +1152,7 @@ func Test_run_snapshots_prune_deletes_beyond_the_newest_n_when_the_recorded_snap
 	for _, c := range readableRecordedClasses() {
 		for _, mode := range modes {
 			t.Run(c.name+" "+mode.name, func(t *testing.T) {
+				t.Parallel()
 				dir, _, exitCode, _, stderr := pruneRecordedCell(t, c, mode.args...)
 
 				require.Equal(t, 0, exitCode, stderr)
@@ -1126,9 +1165,10 @@ func Test_run_snapshots_prune_deletes_beyond_the_newest_n_when_the_recorded_snap
 }
 
 func Test_run_snapshots_prune_dry_run_lists_what_lies_beyond_the_newest_n_when_the_recorded_snapshot_stats_or_is_gone(t *testing.T) {
+	t.Parallel()
 	for _, c := range readableRecordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
+			t.Parallel()
 			dir, _, exitCode, stdout, stderr := pruneRecordedCell(t, c, "--keep", "1", "--dry-run")
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -1144,8 +1184,10 @@ func Test_run_snapshots_prune_dry_run_lists_what_lies_beyond_the_newest_n_when_t
 }
 
 func Test_run_snapshots_prune_dry_run_json_lists_what_lies_beyond_the_newest_n_when_the_recorded_snapshot_stats_or_is_gone(t *testing.T) {
+	t.Parallel()
 	for _, c := range readableRecordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir, _, exitCode, stdout, stderr := pruneRecordedCell(t, c, "--keep", "1", "--dry-run", "--json")
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -1158,8 +1200,10 @@ func Test_run_snapshots_prune_dry_run_json_lists_what_lies_beyond_the_newest_n_w
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_within_the_newest_n_when_the_recorded_snapshot_cannot_be_read(t *testing.T) {
+	t.Parallel()
 	for _, c := range unreadableRecordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir, _, exitCode, stdout, stderr := pruneRecordedCell(t, c)
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -1171,8 +1215,10 @@ func Test_run_snapshots_prune_says_nothing_to_delete_within_the_newest_n_when_th
 }
 
 func Test_run_snapshots_prune_json_names_the_recorded_snapshot_without_a_warning_within_the_newest_n_when_it_cannot_be_read(t *testing.T) {
+	t.Parallel()
 	for _, c := range unreadableRecordedClasses() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			_, recorded, exitCode, stdout, stderr := pruneRecordedCell(t, c, "--json")
 
 			require.Equal(t, 0, exitCode, stderr)
@@ -1198,7 +1244,7 @@ var outputCells = []struct {
 	{name: "json", flag: []string{"--json"}},
 }
 
-// prunableStore is a quarry folder under the test's HOME with five snapshots, a store built from
+// prunableStore is a quarry folder under home with five snapshots, a store built from
 // the newest, and one orphan manifest: what `prune --keep 3` deletes when nothing stops it.
 type prunableStore struct {
 	home   string
@@ -1206,10 +1252,10 @@ type prunableStore struct {
 	orphan string
 }
 
-// newPrunableStore points HOME at a fresh prunableStore.
+// newPrunableStore builds a prunableStore under a fresh home.
 func newPrunableStore(t *testing.T) prunableStore {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	orphan := filepath.Join(dir, "19990101T000000Z.json")
@@ -1227,10 +1273,10 @@ func (p prunableStore) holdLock(t *testing.T) func() {
 }
 
 // runQuarry runs quarry with args, returning its exit code, stdout and stderr.
-func runQuarry(t *testing.T, args ...string) (int, string, string) {
+func runQuarry(t *testing.T, home string, args ...string) (int, string, string) {
 	t.Helper()
 	var out, errOut bytes.Buffer
-	exitCode := run(context.Background(), args, &out, &errOut)
+	exitCode := runIn(context.Background(), home, args, &out, &errOut)
 	return exitCode, out.String(), errOut.String()
 }
 
@@ -1251,12 +1297,15 @@ func jsonIDs(t *testing.T, stdout, key string) []string {
 }
 
 func Test_run_snapshots_prune_refuses_while_another_writer_holds_the_lock(t *testing.T) {
+	t.Parallel()
 	for _, c := range outputCells {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			p.holdLock(t)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"snapshots", "prune", "--keep", "3"}, c.flag...))
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"snapshots", "prune", "--keep", "3"}, c.flag...))
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -1268,11 +1317,13 @@ func Test_run_snapshots_prune_refuses_while_another_writer_holds_the_lock(t *tes
 }
 
 func Test_run_snapshots_prune_proceeds_past_a_lock_left_by_an_earlier_run(t *testing.T) {
+	t.Parallel()
 	p := newPrunableStore(t)
+	home := p.home
 	release := p.holdLock(t)
 	release()
 
-	exitCode, _, stderr := runPrune(t, "--keep", "3")
+	exitCode, _, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	requireSnapshotsGone(t, p.dir, pruneOldest, pruneMiddle)
@@ -1281,6 +1332,7 @@ func Test_run_snapshots_prune_proceeds_past_a_lock_left_by_an_earlier_run(t *tes
 }
 
 func Test_run_snapshots_prune_dry_run_runs_while_a_writer_holds_the_lock(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name   string
 		flag   []string
@@ -1303,11 +1355,12 @@ func Test_run_snapshots_prune_dry_run_runs_while_a_writer_holds_the_lock(t *test
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			p.holdLock(t)
 
-			exitCode, stdout, stderr := runPrune(t, append([]string{"--keep", "3", "--dry-run"}, c.flag...)...)
+			exitCode, stdout, stderr := runPrune(t, home, append([]string{"--keep", "3", "--dry-run"}, c.flag...)...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1318,6 +1371,7 @@ func Test_run_snapshots_prune_dry_run_runs_while_a_writer_holds_the_lock(t *test
 }
 
 func Test_run_snapshots_prune_refuses_usage_and_config_before_the_lock(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -1342,11 +1396,13 @@ func Test_run_snapshots_prune_refuses_usage_and_config_before_the_lock(t *testin
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			writeConfig(t, p.home, c.config)
 			p.holdLock(t)
 
-			exitCode, stdout, stderr := runPrune(t, c.args...)
+			exitCode, stdout, stderr := runPrune(t, home, c.args...)
 
 			assert.Equal(t, c.wantExit, exitCode)
 			assert.Empty(t, stdout)
@@ -1357,12 +1413,15 @@ func Test_run_snapshots_prune_refuses_usage_and_config_before_the_lock(t *testin
 }
 
 func Test_run_snapshots_prune_refuses_with_nothing_beyond_the_cap_while_locked(t *testing.T) {
+	t.Parallel()
 	for _, c := range outputCells {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			p.holdLock(t)
 
-			exitCode, stdout, stderr := runPrune(t, c.flag...)
+			exitCode, stdout, stderr := runPrune(t, home, c.flag...)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -1373,6 +1432,7 @@ func Test_run_snapshots_prune_refuses_with_nothing_beyond_the_cap_while_locked(t
 }
 
 func Test_run_snapshots_lists_while_a_writer_holds_the_lock(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name   string
 		flag   []string
@@ -1397,11 +1457,12 @@ func Test_run_snapshots_lists_while_a_writer_holds_the_lock(t *testing.T) {
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			pinLocalZone(t)
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			p.holdLock(t)
 
-			exitCode, stdout, stderr := runQuarry(t, append([]string{"snapshots"}, c.flag...)...)
+			exitCode, stdout, stderr := runQuarry(t, home, append([]string{"snapshots"}, c.flag...)...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1411,6 +1472,7 @@ func Test_run_snapshots_lists_while_a_writer_holds_the_lock(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_with_no_quarry_folder_and_creates_nothing(t *testing.T) {
+	t.Parallel()
 	cells := []struct {
 		name       string
 		flag       []string
@@ -1431,9 +1493,10 @@ func Test_run_snapshots_prune_says_nothing_to_delete_with_no_quarry_folder_and_c
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 
-			exitCode, stdout, stderr := runPrune(t, c.flag...)
+			exitCode, stdout, stderr := runPrune(t, home, c.flag...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1453,13 +1516,16 @@ func (p prunableStore) requireNothingDeleted(t *testing.T) {
 }
 
 func Test_run_snapshots_prune_refuses_an_unusable_lock_file_with_a_fix(t *testing.T) {
+	t.Parallel()
 	for _, row := range unusableLockRows() {
 		for _, cell := range outputCells {
 			t.Run(row.name+" "+cell.name, func(t *testing.T) {
+				t.Parallel()
 				p := newPrunableStore(t)
+				home := p.home
 				row.arrange(t, p.home, storeDirUnder(p.home))
 
-				exitCode, stdout, stderr := runPrune(t, append([]string{"--keep", "3"}, cell.flag...)...)
+				exitCode, stdout, stderr := runPrune(t, home, append([]string{"--keep", "3"}, cell.flag...)...)
 
 				assert.Equal(t, 1, exitCode)
 				assert.Empty(t, stdout)
@@ -1471,9 +1537,11 @@ func Test_run_snapshots_prune_refuses_an_unusable_lock_file_with_a_fix(t *testin
 }
 
 func Test_run_snapshots_prune_lock_refuses_a_quarry_folder_that_is_a_file_naming_the_folder(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			quarryDir := storeDirUnder(home)
 			require.NoError(t, os.MkdirAll(filepath.Dir(quarryDir), 0o700))
 			require.NoError(t, os.WriteFile(quarryDir, []byte("not a folder"), 0o600))
@@ -1491,8 +1559,10 @@ func Test_run_snapshots_prune_lock_refuses_a_quarry_folder_that_is_a_file_naming
 }
 
 func Test_run_snapshots_prune_lock_refuses_a_quarry_folder_it_cannot_search_naming_the_folder_and_its_reason(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			skipAsRoot(t)
 			p := newPrunableStore(t)
 			quarryDir := storeDirUnder(p.home)
@@ -1513,11 +1583,14 @@ func Test_run_snapshots_prune_lock_refuses_a_quarry_folder_it_cannot_search_nami
 
 // Needs runWith: the flock fault is a Locker option, not a state the filesystem can be put in.
 func Test_run_snapshots_prune_refuses_when_the_disk_cannot_take_a_lock_with_a_fix(t *testing.T) {
+	t.Parallel()
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			var stdout, stderr bytes.Buffer
-			env := testEnv(&stdout, &stderr)
+			env := testEnvIn(home, &stdout, &stderr)
 			env.NewSnapshots = func(context.Context, string) (*snapshot.Server, error) {
 				storeDir := storeDirUnder(p.home)
 				notSupported := lockfile.WithFlock(func(int, int) error { return syscall.ENOTSUP })
@@ -1542,18 +1615,21 @@ func Test_run_snapshots_prune_refuses_when_the_disk_cannot_take_a_lock_with_a_fi
 
 // The prune runs on its own goroutine: a lock file that blocks the open must fail the test, not hang it.
 func Test_run_snapshots_prune_refuses_a_fifo_lock_file_without_hanging(t *testing.T) {
+	t.Parallel()
 	type result struct {
 		exitCode       int
 		stdout, stderr string
 	}
 	for _, cell := range outputCells {
 		t.Run(cell.name, func(t *testing.T) {
+			t.Parallel()
 			p := newPrunableStore(t)
+			home := p.home
 			require.NoError(t, syscall.Mkfifo(lockPathUnder(storeDirUnder(p.home)), 0o600))
 			done := make(chan result, 1)
 
 			go func() {
-				exitCode, stdout, stderr := runPrune(t, append([]string{"--keep", "3"}, cell.flag...)...)
+				exitCode, stdout, stderr := runPrune(t, home, append([]string{"--keep", "3"}, cell.flag...)...)
 				done <- result{exitCode, stdout, stderr}
 			}()
 
@@ -1571,10 +1647,12 @@ func Test_run_snapshots_prune_refuses_a_fifo_lock_file_without_hanging(t *testin
 }
 
 func Test_run_snapshots_prune_deletes_with_a_read_only_lock_file(t *testing.T) {
+	t.Parallel()
 	p := newPrunableStore(t)
+	home := p.home
 	require.NoError(t, os.WriteFile(lockPathUnder(storeDirUnder(p.home)), nil, 0o400))
 
-	exitCode, _, stderr := runPrune(t, "--keep", "3")
+	exitCode, _, stderr := runPrune(t, home, "--keep", "3")
 
 	require.Equal(t, 0, exitCode, stderr)
 	requireSnapshotsGone(t, p.dir, pruneOldest, pruneMiddle)
@@ -1635,11 +1713,12 @@ func pruneDocument(t *testing.T, stdout string) map[string]json.RawMessage {
 }
 
 func Test_run_snapshots_prune_json_prints_the_ruled_document_for_a_real_run(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1660,11 +1739,12 @@ func Test_run_snapshots_prune_json_prints_the_ruled_document_for_a_real_run(t *t
 }
 
 func Test_run_snapshots_prune_json_fills_would_delete_and_leaves_deleted_and_failed_empty_for_a_dry_run(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--dry-run", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--dry-run", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1685,11 +1765,12 @@ func Test_run_snapshots_prune_json_fills_would_delete_and_leaves_deleted_and_fai
 }
 
 func Test_run_snapshots_prune_json_prints_empty_lists_and_the_store_snapshot_when_nothing_is_beyond_the_cap(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNoon+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1706,11 +1787,12 @@ func Test_run_snapshots_prune_json_prints_empty_lists_and_the_store_snapshot_whe
 }
 
 func Test_run_snapshots_prune_json_gives_a_null_store_snapshot_without_a_warning_when_the_unreadable_store_blocks_nothing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	writeNonDuckDBStore(t, home)
 
-	exitCode, stdout, stderr := runPrune(t, "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -1728,23 +1810,25 @@ func Test_run_snapshots_prune_json_gives_a_null_store_snapshot_without_a_warning
 }
 
 func Test_run_snapshots_prune_json_gives_a_null_store_snapshot_when_there_is_no_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, fiveSnapshots()...)
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "null", string(pruneDocument(t, stdout)["store_snapshot"]))
 }
 
 func Test_run_snapshots_prune_json_prints_the_stores_snapshot_and_does_not_delete_it_when_it_lies_beyond_the_newest_n(t *testing.T) {
+	t.Parallel()
 	const storeSnapshot = "20260801T120000Z"
-	home := newHome(t)
+	home := newTestHome(t)
 	fixtures := append([]snapshotFixture{pruneFixture(storeSnapshot, keptBytes, time.Date(2026, 8, 1, 12, 0, 0, 0, time.UTC))}, fiveSnapshots()...)
 	dir := writeSnapshots(t, home, fixtures...)
 	buildStoreFrom(t, home, filepath.Join(dir, storeSnapshot+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	doc := pruneDocument(t, stdout)
@@ -1758,12 +1842,13 @@ func Test_run_snapshots_prune_json_prints_the_stores_snapshot_and_does_not_delet
 
 // Needs runPruneRemoving: the files that cannot be deleted are a Server option, not a folder mode.
 func Test_run_snapshots_prune_json_lists_the_failed_deletes_newest_first_beside_the_deleted_ones_and_exits_1(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	remove := refusingRemoveEach(pruneOldest+".sqlite", pruneMorning+".sqlite")
 
-	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, remove, "--keep", "1", "--json")
+	exitCode, stdout, stderr := runPruneRemoving(context.Background(), t, home, remove, "--keep", "1", "--json")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, ""+
@@ -1790,14 +1875,15 @@ func Test_run_snapshots_prune_json_lists_the_failed_deletes_newest_first_beside_
 }
 
 func Test_run_snapshots_prune_json_prints_what_was_deleted_when_the_run_is_interrupted_and_exits_1(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	remove := cancellingRemove(cancel, pruneMorning+".sqlite", "")
 
-	exitCode, stdout, stderr := runPruneRemoving(ctx, t, remove, "--keep", "1", "--json")
+	exitCode, stdout, stderr := runPruneRemoving(ctx, t, home, remove, "--keep", "1", "--json")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, ""+
@@ -1817,14 +1903,15 @@ func Test_run_snapshots_prune_json_prints_what_was_deleted_when_the_run_is_inter
 }
 
 func Test_run_snapshots_prune_json_prints_the_failure_lines_then_the_interrupt_line_and_the_document_when_a_delete_fails_before_the_interrupt(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	buildStoreFrom(t, home, filepath.Join(dir, pruneNewest+".sqlite"))
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 	remove := cancellingRemove(cancel, pruneMorning+".sqlite", pruneMorning+".sqlite")
 
-	exitCode, stdout, stderr := runPruneRemoving(ctx, t, remove, "--keep", "1", "--json")
+	exitCode, stdout, stderr := runPruneRemoving(ctx, t, home, remove, "--keep", "1", "--json")
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, ""+
@@ -1847,9 +1934,11 @@ func Test_run_snapshots_prune_json_prints_the_failure_lines_then_the_interrupt_l
 }
 
 func Test_run_snapshots_prune_json_prints_no_document_when_interrupted_before_any_delete(t *testing.T) {
+	t.Parallel()
 	for _, dryRun := range []bool{false, true} {
 		t.Run("dry-run="+strconv.FormatBool(dryRun), func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			ctx, cancel := context.WithCancel(context.Background())
 			cancel()
@@ -1858,7 +1947,7 @@ func Test_run_snapshots_prune_json_prints_no_document_when_interrupted_before_an
 				args = append(args, "--dry-run")
 			}
 
-			exitCode, stdout, stderr := runPruneRemoving(ctx, t, os.Remove, args...)
+			exitCode, stdout, stderr := runPruneRemoving(ctx, t, home, os.Remove, args...)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout)
@@ -1869,6 +1958,7 @@ func Test_run_snapshots_prune_json_prints_no_document_when_interrupted_before_an
 }
 
 func Test_run_snapshots_prune_json_still_prints_the_document_with_empty_lists_and_a_null_store_snapshot_for_zero_snapshots(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		makeFolder bool
@@ -1882,7 +1972,8 @@ func Test_run_snapshots_prune_json_still_prints_the_document_with_empty_lists_an
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			if c.makeFolder {
 				writeSnapshots(t, home)
 			}
@@ -1891,7 +1982,7 @@ func Test_run_snapshots_prune_json_still_prints_the_document_with_empty_lists_an
 				args = append(args, "--dry-run")
 			}
 
-			exitCode, stdout, stderr := runPrune(t, args...)
+			exitCode, stdout, stderr := runPrune(t, home, args...)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1910,6 +2001,7 @@ func Test_run_snapshots_prune_json_still_prints_the_document_with_empty_lists_an
 }
 
 func Test_run_snapshots_prune_json_gives_the_store_snapshot_path_as_the_store_recorded_it(t *testing.T) {
+	t.Parallel()
 	deletedMiddle := func(dir string) string {
 		return "  \"deleted\": [\n" + pruneEntryJSON(dir, pruneMiddle, middleBytes) + "\n  ],\n"
 	}
@@ -1959,12 +2051,13 @@ func Test_run_snapshots_prune_json_gives_the_store_snapshot_path_as_the_store_re
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			recorded := c.recorded(t, dir)
 			buildStoreFrom(t, home, recorded)
 
-			exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--json")
+			exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--json")
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Empty(t, stderr)
@@ -1984,6 +2077,7 @@ func Test_run_snapshots_prune_json_gives_the_store_snapshot_path_as_the_store_re
 }
 
 func Test_run_snapshots_prune_json_prints_no_document_when_the_run_refuses(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		setup      func(t *testing.T, home string)
@@ -2041,7 +2135,8 @@ func Test_run_snapshots_prune_json_prints_no_document_when_the_run_refuses(t *te
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			c.setup(t, home)
 			if c.locked {
@@ -2050,7 +2145,7 @@ func Test_run_snapshots_prune_json_prints_no_document_when_the_run_refuses(t *te
 				t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 			}
 
-			exitCode, stdout, stderr := runPrune(t, c.args...)
+			exitCode, stdout, stderr := runPrune(t, home, c.args...)
 
 			if c.locked {
 				require.NoError(t, os.Chmod(dir, 0o700))
@@ -2065,13 +2160,14 @@ func Test_run_snapshots_prune_json_prints_no_document_when_the_run_refuses(t *te
 }
 
 func Test_run_snapshots_prune_json_carries_a_config_warning_in_warnings_and_prefixed_on_stderr(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	warning := configShown + ": unknown key snapshot.keep; quarry ignores it"
 	absoluteWarning := configPath(home) + ": unknown key snapshot.keep; quarry ignores it"
 
-	exitCode, stdout, stderr := runPrune(t, "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.JSONEq(t, `["`+absoluteWarning+`"]`, string(pruneDocument(t, stdout)["warnings"]))
@@ -2079,11 +2175,12 @@ func Test_run_snapshots_prune_json_carries_a_config_warning_in_warnings_and_pref
 }
 
 func Test_run_snapshots_prune_json_reports_the_keep_from_the_config_when_keep_is_not_given(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeSnapshots(t, home, fiveSnapshots()...)
 	writeConfig(t, home, snapshotsKeepConfig(3))
 
-	exitCode, stdout, stderr := runPrune(t, "--dry-run", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--dry-run", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "3", string(pruneDocument(t, stdout)["keep"]))

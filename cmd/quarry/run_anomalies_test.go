@@ -61,19 +61,20 @@ type spendRun struct {
 
 // runSpendTextAndJSON runs command with args over the spend clock, once as text and once with --json after the command;
 // it returns the text run, then the JSON one.
-func runSpendTextAndJSON(command string, args ...string) (spendRun, spendRun) {
+func runSpendTextAndJSON(home string, command string, args ...string) (spendRun, spendRun) {
 	var textOut, textErr, jsonOut, jsonErr bytes.Buffer
-	textExit := runWith(context.Background(), append([]string{command}, args...), spendEnv(&textOut, &textErr))
-	jsonExit := runWith(context.Background(), append([]string{command, "--json"}, args...), spendEnv(&jsonOut, &jsonErr))
+	textExit := runWith(context.Background(), append([]string{command}, args...), spendEnvIn(home, &textOut, &textErr))
+	jsonExit := runWith(context.Background(), append([]string{command, "--json"}, args...), spendEnvIn(home, &jsonOut, &jsonErr))
 	return spendRun{textExit, textOut.String(), textErr.String()}, spendRun{jsonExit, jsonOut.String(), jsonErr.String()}
 }
 
 func Test_run_anomalies_lists_a_charge_over_twice_the_payees_usual(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := append(weeklyCharges("Bell Canada", 9000, 9300, 9605, 9900, 10200), groceryCharge("Bell Canada", day(2026, time.March, 2), 41200))
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -83,14 +84,15 @@ func Test_run_anomalies_lists_a_charge_over_twice_the_payees_usual(t *testing.T)
 }
 
 func Test_run_anomalies_account_judges_the_named_accounts_charge_against_history_from_every_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	visa := store.Account{ID: "acct-visa", SourceID: 2, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true}
 	onVisa := groceryCharge("Bell Canada", day(2026, time.March, 2), 41200)
 	onVisa.account = "acct-visa"
 	charges := append(weeklyCharges("Bell Canada", 9000, 9300, 9605), onVisa, groceryCharge("Bell Canada", day(2026, time.April, 6), 50000))
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), visa}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies", "--account", "Visa"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies", "--account", "Visa"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -108,11 +110,12 @@ func historyWithBigCharge(account string) []chargeTxn {
 }
 
 func Test_run_anomalies_lists_a_charge_in_a_closed_account(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	oldCard := store.Account{ID: "acct-old", SourceID: 2, Name: "Old Card", Type: "credit_card", Currency: "CAD", Closed: true}
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), oldCard}, historyWithBigCharge("acct-old")...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies", "--account", "Old Card"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies", "--account", "Old Card"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -122,12 +125,13 @@ func Test_run_anomalies_lists_a_charge_in_a_closed_account(t *testing.T) {
 }
 
 func Test_run_anomalies_json_names_the_account_and_counts_only_its_charges(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	visa := store.Account{ID: "acct-visa", SourceID: 2, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true}
 	charges := append(historyWithBigCharge("acct-visa"), groceryCharge("Bell Canada", day(2026, time.April, 6), 500))
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1), visa}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies", "--json", "--account", "Visa"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies", "--json", "--account", "Visa"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	doc := decodeAnomaliesJSON(t, stdout.String())
@@ -138,7 +142,8 @@ func Test_run_anomalies_json_names_the_account_and_counts_only_its_charges(t *te
 }
 
 func Test_run_anomalies_judges_a_first_time_payee_against_its_category(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := make([]chargeTxn, 0, 11)
 	for i, cents := range []int64{19000, 19500, 20000, 20500, 21040, 21040, 21500, 22000, 22500, 23000} {
 		charges = append(charges, groceryCharge(fmt.Sprintf("Vendor %d", i), day(2025, time.March, 3+7*i), cents))
@@ -146,7 +151,7 @@ func Test_run_anomalies_judges_a_first_time_payee_against_its_category(t *testin
 	charges = append(charges, groceryCharge("Home Depot", day(2026, time.August, 14), 184210))
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -156,7 +161,8 @@ func Test_run_anomalies_judges_a_first_time_payee_against_its_category(t *testin
 }
 
 func Test_run_anomalies_counts_an_uncategorized_first_time_charge_as_not_judged(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	uncategorized := chargeTxn{
 		id: "tool-shed", account: "acct-cad", payee: "Tool Shed", currency: "CAD", day: day(2026, time.June, 9),
 		splits: []chargeSplit{{cents: -15000}},
@@ -164,7 +170,7 @@ func Test_run_anomalies_counts_an_uncategorized_first_time_charge_as_not_judged(
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		uncategorized, groceryCharge("Corner Store", day(2026, time.June, 10), 4500)))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -172,12 +178,13 @@ func Test_run_anomalies_counts_an_uncategorized_first_time_charge_as_not_judged(
 }
 
 func Test_run_anomalies_says_when_no_charge_falls_in_the_window(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		groceryCharge("Bakery", day(2003, 1, 4), 1000),
 		groceryCharge("Bakery", day(2025, 12, 31), 500)))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, anomaliesCADTable("0 charges checked"), stdout.String())
@@ -194,6 +201,7 @@ const (
 )
 
 func Test_run_anomalies_prints_each_empty_window_warning_on_stderr_and_in_the_json(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		args        []string
@@ -234,10 +242,11 @@ func Test_run_anomalies_prints_each_empty_window_warning_on_stderr_and_in_the_js
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, chargeRows(emptyWindowAccounts(), c.charges...))
 
-			text, jsonRun := runSpendTextAndJSON("anomalies", c.args...)
+			text, jsonRun := runSpendTextAndJSON(home, "anomalies", c.args...)
 
 			require.Equal(t, 0, text.exitCode, text.stderr)
 			require.Equal(t, 0, jsonRun.exitCode, jsonRun.stderr)
@@ -255,11 +264,12 @@ func Test_run_anomalies_prints_each_empty_window_warning_on_stderr_and_in_the_js
 }
 
 func Test_run_anomalies_prints_no_warning_when_charges_were_checked_but_none_is_unusual(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)},
 		groceryCharge("Bakery", day(2026, 3, 1), 500)))
 
-	text, jsonRun := runSpendTextAndJSON("anomalies")
+	text, jsonRun := runSpendTextAndJSON(home, "anomalies")
 
 	require.Equal(t, 0, text.exitCode, text.stderr)
 	require.Equal(t, 0, jsonRun.exitCode, jsonRun.stderr)
@@ -275,12 +285,12 @@ func Test_run_anomalies_prints_no_warning_when_charges_were_checked_but_none_is_
 	assert.Equal(t, 1, doc.Checked)
 }
 
-// anomaliesFXStore holds, under a fresh HOME, a USD Hardware payee with five earlier charges (median 40.00),
+// anomaliesFXStore holds, under a fresh home, a USD Hardware payee with five earlier charges (median 40.00),
 // a 250.00 charge on 2026-03-02 and a 90.00 charge on 2026-05-04. The rates are 1.30 for the earlier charges,
 // 1.40 from the 250.00 charge's date and, after both, 1.50.
-func anomaliesFXStore(t *testing.T) {
+func anomaliesFXStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	charges := append(hardwareHistory(), bigHardware(), groceryCharge("Hardware", day(2026, time.May, 4), 9000))
 	replaceStoreWithRates(t, home,
 		chargeRows([]store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(charges)...),
@@ -288,13 +298,16 @@ func anomaliesFXStore(t *testing.T) {
 		store.Rate{Date: day(2026, time.March, 2), USDCAD: money.Rate(1_400_000), Series: "FXUSDCAD"},
 		store.Rate{Date: day(2026, time.September, 20), USDCAD: money.Rate(1_500_000), Series: "FXUSDCAD"},
 	)
+	return home
 }
 
 func Test_run_anomalies_judges_in_native_currency_and_shows_converted_amounts(t *testing.T) {
-	anomaliesFXStore(t)
+	t.Parallel()
+	home := anomaliesFXStore(t)
 
 	t.Run("text converts Amount and Usual at the charge's rate and keeps Times and the footer native", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -304,7 +317,8 @@ func Test_run_anomalies_judges_in_native_currency_and_shows_converted_amounts(t 
 	})
 
 	t.Run("json carries the native currency, amount and usual beside the converted ones", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies", "--json"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies", "--json"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, anomaliesJSONDoc{
@@ -342,10 +356,10 @@ const (
 )
 
 // runAnomaliesOK runs quarry anomalies with args and returns stdout and stderr; it must exit 0.
-func runAnomaliesOK(t *testing.T, args ...string) (string, string) {
+func runAnomaliesOK(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"anomalies"}, args...))
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"anomalies"}, args...))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
@@ -366,15 +380,16 @@ func usdRate(date time.Time, rate int64) store.Rate {
 	return store.Rate{Date: date, USDCAD: money.Rate(rate), Series: "FXUSDCAD"}
 }
 
-// anomaliesStore stores charges on accounts under a fresh HOME, with rates when any are given.
-func anomaliesStore(t *testing.T, accounts []store.Account, charges []chargeTxn, rates ...store.Rate) {
+// anomaliesStore stores charges on accounts under a fresh home, with rates when any are given.
+func anomaliesStore(t *testing.T, accounts []store.Account, charges []chargeTxn, rates ...store.Rate) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	if len(rates) == 0 {
 		replaceStore(t, home, chargeRows(accounts, charges...))
-		return
+		return home
 	}
 	replaceStoreWithRates(t, home, chargeRows(accounts, charges...), rates...)
+	return home
 }
 
 // bigHardware is the 250.00 Hardware charge of 2026-03-02 that history makes unusual.
@@ -386,11 +401,13 @@ func hardwareRow(account, amount, usual string) []string {
 }
 
 func Test_run_anomalies_in_usd_lists_a_usd_charge_as_it_was_charged_and_says_nothing(t *testing.T) {
-	anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())),
+	t.Parallel()
+	home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())),
 		usdRate(day(2025, time.January, 2), 1_300_000))
 
 	t.Run("text", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--currency", "USD")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--currency", "USD")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesTable("Unusually large charges 2026-01-01 to 2026-09-29 in all accounts, amounts in USD", "1 charge checked",
@@ -398,7 +415,8 @@ func Test_run_anomalies_in_usd_lists_a_usd_charge_as_it_was_charged_and_says_not
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--currency", "USD", "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--currency", "USD", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -410,6 +428,7 @@ func Test_run_anomalies_in_usd_lists_a_usd_charge_as_it_was_charged_and_says_not
 }
 
 func Test_run_anomalies_lists_a_charge_before_the_first_rate_in_its_own_currency_with_a_warning(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name        string
 		account     store.Account
@@ -431,10 +450,12 @@ func Test_run_anomalies_lists_a_charge_before_the_first_rate_in_its_own_currency
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			anomaliesStore(t, []store.Account{c.account}, c.charges, usdRate(day(2026, time.April, 1), 1_300_000))
+			t.Parallel()
+			home := anomaliesStore(t, []store.Account{c.account}, c.charges, usdRate(day(2026, time.April, 1), 1_300_000))
 
 			t.Run("text prefixes both cells with the charge's currency", func(t *testing.T) {
-				stdout, stderr := runAnomaliesOK(t, c.args...)
+				t.Parallel()
+				stdout, stderr := runAnomaliesOK(t, home, c.args...)
 
 				assert.Equal(t, warningLines([]string{c.warning}), stderr)
 				assert.Equal(t, anomaliesTable("Unusually large charges 2026-01-01 to 2026-09-29 in all accounts, amounts in "+c.reporting, "1 charge checked",
@@ -442,7 +463,8 @@ func Test_run_anomalies_lists_a_charge_before_the_first_rate_in_its_own_currency
 			})
 
 			t.Run("json echoes the warning", func(t *testing.T) {
-				stdout, stderr := runAnomaliesOK(t, append(slices.Clone(c.args), "--json")...)
+				t.Parallel()
+				stdout, stderr := runAnomaliesOK(t, home, append(slices.Clone(c.args), "--json")...)
 
 				assert.Equal(t, warningLines([]string{c.warning}), stderr)
 				doc := decodeAnomaliesJSON(t, stdout)
@@ -456,13 +478,15 @@ func Test_run_anomalies_lists_a_charge_before_the_first_rate_in_its_own_currency
 }
 
 func Test_run_anomalies_counts_each_unconverted_listed_charge_and_says_are(t *testing.T) {
+	t.Parallel()
 	const want = "2 charges dated before 2026-04-01, the first exchange rate in the store, are listed in USD, not converted to CAD"
 	other := append(weeklyCharges("Lumber", 3800, 3900, 4000, 4100, 4200), groceryCharge("Lumber", day(2026, time.March, 9), 25000))
-	anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(append(hardwareHistory(), bigHardware()), other...)),
+	home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(append(hardwareHistory(), bigHardware()), other...)),
 		usdRate(day(2026, time.April, 1), 1_300_000))
 
 	t.Run("text", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t)
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home)
 
 		assert.Equal(t, warningLines([]string{want}), stderr)
 		assert.Equal(t, anomaliesCADTable("2 charges checked",
@@ -471,7 +495,8 @@ func Test_run_anomalies_counts_each_unconverted_listed_charge_and_says_are(t *te
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--json")
 
 		assert.Equal(t, warningLines([]string{want}), stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -484,10 +509,12 @@ func Test_run_anomalies_counts_each_unconverted_listed_charge_and_says_are(t *te
 }
 
 func Test_run_anomalies_on_a_store_without_rates_warns_only_when_a_usd_charge_needs_converting(t *testing.T) {
+	t.Parallel()
 	t.Run("an unrated USD charge in CAD draws the no-rates line and stays USD", func(t *testing.T) {
-		anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
+		t.Parallel()
+		home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
 
-		stdout, stderr := runAnomaliesOK(t)
+		stdout, stderr := runAnomaliesOK(t, home)
 
 		assert.Equal(t, warningLines([]string{noRatesLine}), stderr)
 		assert.Equal(t, anomaliesCADTable("1 charge checked",
@@ -495,9 +522,10 @@ func Test_run_anomalies_on_a_store_without_rates_warns_only_when_a_usd_charge_ne
 	})
 
 	t.Run("json carries the line", func(t *testing.T) {
-		anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
+		t.Parallel()
+		home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
 
-		stdout, stderr := runAnomaliesOK(t, "--json")
+		stdout, stderr := runAnomaliesOK(t, home, "--json")
 
 		assert.Equal(t, warningLines([]string{noRatesLine}), stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -508,9 +536,10 @@ func Test_run_anomalies_on_a_store_without_rates_warns_only_when_a_usd_charge_ne
 	})
 
 	t.Run("an all-CAD store in CAD is silent and plain", func(t *testing.T) {
-		anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1)}, append(hardwareHistory(), bigHardware()))
+		t.Parallel()
+		home := anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1)}, append(hardwareHistory(), bigHardware()))
 
-		stdout, stderr := runAnomaliesOK(t)
+		stdout, stderr := runAnomaliesOK(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesCADTable("1 charge checked",
@@ -518,9 +547,10 @@ func Test_run_anomalies_on_a_store_without_rates_warns_only_when_a_usd_charge_ne
 	})
 
 	t.Run("an all-CAD store in CAD is silent in json too", func(t *testing.T) {
-		anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1)}, append(hardwareHistory(), bigHardware()))
+		t.Parallel()
+		home := anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1)}, append(hardwareHistory(), bigHardware()))
 
-		stdout, stderr := runAnomaliesOK(t, "--json")
+		stdout, stderr := runAnomaliesOK(t, home, "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -532,10 +562,12 @@ func Test_run_anomalies_on_a_store_without_rates_warns_only_when_a_usd_charge_ne
 }
 
 func Test_run_anomalies_native_on_a_rated_usd_store_prints_what_it_printed_before_conversion_existed(t *testing.T) {
-	anomaliesFXStore(t)
+	t.Parallel()
+	home := anomaliesFXStore(t)
 
 	t.Run("text has no amounts clause and the USD cells", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--currency", "native")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--currency", "native")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesTable("Unusually large charges 2026-01-01 to 2026-09-29 in all accounts", "2 charges checked",
@@ -543,7 +575,8 @@ func Test_run_anomalies_native_on_a_rated_usd_store_prints_what_it_printed_befor
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--currency", "native", "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--currency", "native", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -555,24 +588,28 @@ func Test_run_anomalies_native_on_a_rated_usd_store_prints_what_it_printed_befor
 }
 
 func Test_run_anomalies_converts_a_category_baseline_anomaly_with_no_payee(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	history := make([]chargeTxn, 0, 11)
 	for i := range 10 {
 		history = append(history, groceryCharge("", day(2025, time.March, 3+7*i), 4000))
 	}
 	history = append(history, groceryCharge("", day(2026, time.March, 2), 60000))
-	anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(history),
+	home = anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(history),
 		usdRate(day(2025, time.January, 2), 1_300_000), usdRate(day(2026, time.March, 2), 1_400_000))
 	want := []string{"2026-03-02", "US Chequing (USD)", "(no payee)", "Food:Groceries", "840.00", "56.00", "15.0x", "category, 10 earlier"}
 
 	t.Run("text", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t)
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesCADTable("1 charge checked", want), stdout)
 	})
 
 	t.Run("json lists one entry without a payee", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -585,15 +622,17 @@ func Test_run_anomalies_converts_a_category_baseline_anomaly_with_no_payee(t *te
 }
 
 func Test_run_anomalies_keeps_the_not_judged_count_in_every_reporting_currency(t *testing.T) {
+	t.Parallel()
 	const footer = "2 charges checked; 1 had too little history to judge"
 	lone := groceryCharge("Lone", day(2026, time.April, 6), 20000)
-	anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(append(hardwareHistory(), bigHardware()), lone)),
+	home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(append(hardwareHistory(), bigHardware()), lone)),
 		usdRate(day(2025, time.January, 2), 1_300_000))
 
 	for _, currency := range []string{"CAD", "USD", "native"} {
 		t.Run(currency, func(t *testing.T) {
-			text, textStderr := runAnomaliesOK(t, "--currency", currency)
-			js, docStderr := runAnomaliesOK(t, "--currency", currency, "--json")
+			t.Parallel()
+			text, textStderr := runAnomaliesOK(t, home, "--currency", currency)
+			js, docStderr := runAnomaliesOK(t, home, "--currency", currency, "--json")
 
 			assert.Empty(t, textStderr)
 			assert.Empty(t, docStderr)
@@ -606,12 +645,14 @@ func Test_run_anomalies_keeps_the_not_judged_count_in_every_reporting_currency(t
 }
 
 func Test_run_anomalies_narrows_to_one_usd_account_and_converts_it_to_cad(t *testing.T) {
+	t.Parallel()
 	accounts := []store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)}
-	anomaliesStore(t, accounts, inUSD(append(hardwareHistory(), bigHardware())),
+	home := anomaliesStore(t, accounts, inUSD(append(hardwareHistory(), bigHardware())),
 		usdRate(day(2025, time.January, 2), 1_300_000), usdRate(day(2026, time.March, 2), 1_400_000))
 
 	t.Run("text names the account and the currency", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--account", "US Chequing")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--account", "US Chequing")
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesTable("Unusually large charges 2026-01-01 to 2026-09-29 in US Chequing, amounts in CAD", "1 charge checked",
@@ -619,7 +660,8 @@ func Test_run_anomalies_narrows_to_one_usd_account_and_converts_it_to_cad(t *tes
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--account", "US Chequing", "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--account", "US Chequing", "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -631,17 +673,20 @@ func Test_run_anomalies_narrows_to_one_usd_account_and_converts_it_to_cad(t *tes
 }
 
 func Test_run_anomalies_converts_a_charge_in_a_closed_usd_account(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
 	closed := usdChequingAccount("acct-old", 2)
 	closed.Name, closed.Active, closed.Closed = "Old USD", false, true
 	charges := inUSD(append(hardwareHistory(), bigHardware()))
 	for i := range charges {
 		charges[i].account = "acct-old"
 	}
-	anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1), closed}, charges,
+	home = anomaliesStore(t, []store.Account{chequingAccount("acct-cad", 1), closed}, charges,
 		usdRate(day(2025, time.January, 2), 1_300_000), usdRate(day(2026, time.March, 2), 1_400_000))
 
 	t.Run("text", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t)
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, anomaliesCADTable("1 charge checked",
@@ -649,7 +694,8 @@ func Test_run_anomalies_converts_a_charge_in_a_closed_usd_account(t *testing.T) 
 	})
 
 	t.Run("json", func(t *testing.T) {
-		stdout, stderr := runAnomaliesOK(t, "--json")
+		t.Parallel()
+		stdout, stderr := runAnomaliesOK(t, home, "--json")
 
 		assert.Empty(t, stderr)
 		doc := decodeAnomaliesJSON(t, stdout)
@@ -662,7 +708,8 @@ func Test_run_anomalies_converts_a_charge_in_a_closed_usd_account(t *testing.T) 
 }
 
 func Test_run_anomalies_on_an_unrated_usd_store_says_only_that_the_period_is_empty(t *testing.T) {
-	anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
+	t.Parallel()
+	home := anomaliesStore(t, []store.Account{usdChequingAccount("acct-usd", 1)}, inUSD(append(hardwareHistory(), bigHardware())))
 	const empty = "no unusually large charges from 2026-09-01 to 2026-09-29; the store's transactions run 2025-03-03 to 2026-03-02"
 
 	for _, c := range []struct{ currency, caption string }{
@@ -671,8 +718,9 @@ func Test_run_anomalies_on_an_unrated_usd_store_says_only_that_the_period_is_emp
 		{currency: "native", caption: ""},
 	} {
 		t.Run(c.currency, func(t *testing.T) {
-			text, textStderr := runAnomaliesOK(t, "--since", "2026-09", "--currency", c.currency)
-			js, docStderr := runAnomaliesOK(t, "--since", "2026-09", "--currency", c.currency, "--json")
+			t.Parallel()
+			text, textStderr := runAnomaliesOK(t, home, "--since", "2026-09", "--currency", c.currency)
+			js, docStderr := runAnomaliesOK(t, home, "--since", "2026-09", "--currency", c.currency, "--json")
 
 			assert.Equal(t, warningLines([]string{empty}), textStderr)
 			assert.Equal(t, warningLines([]string{empty}), docStderr)
@@ -729,7 +777,8 @@ func decodeAnomaliesJSON(t *testing.T, stdout string) anomaliesJSONDoc {
 }
 
 func Test_run_anomalies_json_returns_the_anomalies_document(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	charges := append(weeklyCharges("Bell Canada", 9000, 9300, 9605, 9900, 10200), groceryCharge("Bell Canada", day(2026, time.March, 2), 41200))
 	charges = append(charges, chargeTxn{
 		id: "tool-shed", account: "acct-cad", payee: "Tool Shed", currency: "CAD", day: day(2026, time.June, 9),
@@ -737,7 +786,7 @@ func Test_run_anomalies_json_returns_the_anomalies_document(t *testing.T) {
 	})
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}, charges...))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies", "--json"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -770,6 +819,7 @@ func Test_run_anomalies_json_returns_the_anomalies_document(t *testing.T) {
 }
 
 func Test_run_anomalies_refuses_usage_and_store_problems(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name     string
 		args     []string
@@ -810,10 +860,11 @@ func Test_run_anomalies_refuses_usage_and_store_problems(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, chargeRows(c.accounts))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, c.wantExit, exitCode)
 			assert.Empty(t, stdout.String())
@@ -823,9 +874,10 @@ func Test_run_anomalies_refuses_usage_and_store_problems(t *testing.T) {
 }
 
 func Test_run_anomalies_refuses_when_there_is_no_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -866,15 +918,17 @@ func periodRefusals(command string) []periodRefusal {
 	}
 }
 
-// HOME holds no store: exit 2 (not the missing-store 1) shows each check runs first.
+// The home holds no store: exit 2 (not the missing-store 1) shows each check runs first.
 func Test_run_anomalies_rejects_a_period_it_cannot_use(t *testing.T) {
+	t.Parallel()
 	cases := periodRefusals("anomalies")
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())

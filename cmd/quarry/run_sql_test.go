@@ -24,6 +24,7 @@ import (
 )
 
 func Test_run_sql_prints_the_query_result_as_a_table(t *testing.T) {
+	t.Parallel()
 	const query = `SELECT source_id AS id, name, holdings_value,
 		CASE WHEN source_id = 1 THEN 'line one' || chr(10) || 'tab' || chr(9) || 'cr' || chr(13) END AS note
 		FROM v_account_balances ORDER BY source_id`
@@ -43,6 +44,7 @@ func Test_run_sql_prints_the_query_result_as_a_table(t *testing.T) {
 }
 
 func Test_run_sql_prints_only_the_header_for_zero_rows(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runSQLArgsOnBuiltStore(t, "SELECT name, balance FROM v_account_balances WHERE false")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -50,6 +52,7 @@ func Test_run_sql_prints_only_the_header_for_zero_rows(t *testing.T) {
 }
 
 func Test_run_sql_prints_at_most_limit_rows(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runSQLArgsOnBuiltStore(t, "--limit", "2", "SELECT source_id FROM accounts ORDER BY source_id")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -58,10 +61,11 @@ func Test_run_sql_prints_at_most_limit_rows(t *testing.T) {
 }
 
 func Test_run_sql_reads_the_query_from_stdin(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 
-	exitCode, stdout, stderr := runCaptureWithStdin([]string{"sql", "-"}, "SELECT name\nFROM accounts\nWHERE source_id = 1;\n")
+	exitCode, stdout, stderr := runCaptureWithStdin(home, []string{"sql", "-"}, "SELECT name\nFROM accounts\nWHERE source_id = 1;\n")
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -69,6 +73,7 @@ func Test_run_sql_reads_the_query_from_stdin(t *testing.T) {
 }
 
 func Test_run_sql_reports_a_bad_query(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runSQLOnBuiltStore(t, "SELECT missing_column FROM accounts")
 
 	assert.Equal(t, 1, exitCode)
@@ -77,12 +82,13 @@ func Test_run_sql_reports_a_bad_query(t *testing.T) {
 }
 
 func Test_run_sql_refuses_to_change_the_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	storePath := filepath.Join(storeDirUnder(home), "quarry.duckdb")
 	before := fileSum(t, storePath)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "CREATE TABLE notes (body VARCHAR)"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "CREATE TABLE notes (body VARCHAR)"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -91,6 +97,7 @@ func Test_run_sql_refuses_to_change_the_store(t *testing.T) {
 }
 
 func Test_run_sql_refuses_to_write_another_file(t *testing.T) {
+	t.Parallel()
 	target := filepath.Join(t.TempDir(), "out.csv")
 
 	exitCode, stdout, stderr := runSQLOnBuiltStore(t, "COPY (SELECT 1) TO '"+target+"'")
@@ -102,6 +109,7 @@ func Test_run_sql_refuses_to_write_another_file(t *testing.T) {
 }
 
 func Test_run_sql_refuses_what_reaches_outside_the_store(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		query string // {dir} is a scratch directory holding in.csv; other.duckdb must never appear there
@@ -113,6 +121,7 @@ func Test_run_sql_refuses_what_reaches_outside_the_store(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			dir := t.TempDir()
 			require.NoError(t, os.WriteFile(filepath.Join(dir, "in.csv"), []byte("n\n1\n"), 0o600))
 
@@ -128,6 +137,7 @@ func Test_run_sql_refuses_what_reaches_outside_the_store(t *testing.T) {
 
 // threads=1 is a change DuckDB allows on an unlocked read-only connection; only the lock refuses it.
 func Test_run_sql_refuses_to_change_a_setting(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		query   string
@@ -139,6 +149,7 @@ func Test_run_sql_refuses_to_change_a_setting(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			exitCode, stdout, stderr := runSQLOnBuiltStore(t, c.query)
 
 			assert.Equal(t, 1, exitCode)
@@ -152,14 +163,14 @@ func Test_run_sql_refuses_to_change_a_setting(t *testing.T) {
 // Not parallel: it signals the whole test process. It proves the SIGINT wiring;
 // the sleep does not prove the query had started (duckstore's tests cover that).
 func Test_run_sql_reports_a_query_interrupted_by_sigint(t *testing.T) {
-	home := newHome(t)
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
 	ctx, stop := signalContext(context.Background())
 	defer stop()
 	var stdout, stderr bytes.Buffer
 	exited := make(chan int, 1)
 	go func() {
-		exited <- run(ctx, []string{"sql", "SELECT count(*) FROM range(1000000000000)"}, &stdout, &stderr)
+		exited <- runIn(ctx, home, []string{"sql", "SELECT count(*) FROM range(1000000000000)"}, &stdout, &stderr)
 	}()
 	time.Sleep(500 * time.Millisecond)
 
@@ -172,9 +183,10 @@ func Test_run_sql_reports_a_query_interrupted_by_sigint(t *testing.T) {
 }
 
 func Test_run_sql_refuses_when_home_is_unset(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "SELECT 1"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "SELECT 1"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -187,7 +199,7 @@ const (
 	sqlReadsOnlyItsStore = "quarry: quarry sql reads only quarry's store; other files, databases and extensions are turned off\n"
 )
 
-// runSQLOnBuiltStore syncs the accounts fixture under a fresh HOME, then runs sql query against it.
+// runSQLOnBuiltStore syncs the accounts fixture under a fresh home, then runs sql query against it.
 func runSQLOnBuiltStore(t *testing.T, query string) (int, string, string) {
 	t.Helper()
 	return runSQLArgsOnBuiltStore(t, query)
@@ -213,6 +225,7 @@ func exitCodeWithin(t *testing.T, exited <-chan int, timeout time.Duration) int 
 }
 
 func Test_run_sql_csv_prints_null_as_an_empty_field_and_an_empty_string_as_a_quoted_pair(t *testing.T) {
+	t.Parallel()
 	const query = `SELECT source_id, holdings_value,
 		CASE WHEN source_id = 1 THEN '' WHEN source_id = 2 THEN 'US, "x"' END AS note
 		FROM v_account_balances ORDER BY source_id`
@@ -232,6 +245,7 @@ func Test_run_sql_csv_prints_null_as_an_empty_field_and_an_empty_string_as_a_quo
 }
 
 func Test_run_sql_csv_writes_a_row_of_one_null_column_as_a_quoted_pair_a_csv_reader_keeps(t *testing.T) {
+	t.Parallel()
 	exitCode, stdout, stderr := runSQLArgsOnBuiltStore(t, "--csv", "SELECT holdings_value FROM v_account_balances WHERE source_id = 1")
 
 	require.Equal(t, 0, exitCode, stderr)
@@ -242,9 +256,10 @@ func Test_run_sql_csv_writes_a_row_of_one_null_column_as_a_quoted_pair_a_csv_rea
 }
 
 func Test_run_sql_csv_with_json_exits_2_naming_the_two_flags(t *testing.T) {
-	newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "--csv", "--json", "SELECT 1"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "--csv", "--json", "SELECT 1"})
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout.String())
@@ -252,6 +267,7 @@ func Test_run_sql_csv_with_json_exits_2_naming_the_two_flags(t *testing.T) {
 }
 
 func Test_run_sql_json_returns_typed_values(t *testing.T) {
+	t.Parallel()
 	const query = `SELECT 12.50::DECIMAL(18,2) AS amount,
 		170141183460469231731687303715884105727::HUGEINT AS big,
 		42::INTEGER AS count,
@@ -322,6 +338,7 @@ func Test_run_sql_json_returns_typed_values(t *testing.T) {
 }
 
 func Test_run_sql_json_caps_the_rows_and_says_so(t *testing.T) {
+	t.Parallel()
 	const cutWarning = "showing the first 2 rows; the query returned more; pass --limit 0 to print every row"
 	cases := []struct {
 		name         string
@@ -339,6 +356,7 @@ func Test_run_sql_json_caps_the_rows_and_says_so(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			query := "SELECT range AS n FROM range(" + strconv.Itoa(c.returned) + ")"
 
 			exitCode, stdout, stderr := runSQLArgsOnBuiltStore(t, "--json", "--limit", strconv.Itoa(c.limit), query)
@@ -362,12 +380,12 @@ func Test_run_sql_json_caps_the_rows_and_says_so(t *testing.T) {
 	}
 }
 
-// runSQLArgsOnBuiltStore syncs the accounts fixture under a fresh HOME, then runs sql with args against it.
+// runSQLArgsOnBuiltStore syncs the accounts fixture under a fresh home, then runs sql with args against it.
 func runSQLArgsOnBuiltStore(t *testing.T, args ...string) (int, string, string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	syncAccountsFixture(t, home)
-	exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"sql"}, args...))
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"sql"}, args...))
 	return exitCode, stdout.String(), stderr.String()
 }
 
@@ -392,7 +410,8 @@ func replaceStoreWithRates(t *testing.T, home string, rows store.Rows, rates ...
 }
 
 func Test_run_sql_views_carry_each_amount_converted_at_its_dates_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	day := func(month time.Month, d int) time.Time { return time.Date(2026, month, d, 0, 0, 0, 0, time.UTC) }
 	replaceStoreWithRates(t, home,
 		spendRows([]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
@@ -415,7 +434,7 @@ func Test_run_sql_views_carry_each_amount_converted_at_its_dates_rate(t *testing
 		SELECT 'spending', split_id, spent, spent_cad, spent_usd, typeof(spent_cad), typeof(spent_usd) FROM v_spending
 	) ORDER BY source, id`
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "--csv", query})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "--csv", query})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -497,10 +516,11 @@ func viewRows() store.Rows {
 }
 
 func Test_run_sql_cash_flow_keeps_only_real_income_and_spending(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, viewRows())
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "SELECT split_id, flow, amount FROM v_cash_flow ORDER BY split_id"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "SELECT split_id, flow, amount FROM v_cash_flow ORDER BY split_id"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -517,10 +537,11 @@ func Test_run_sql_cash_flow_keeps_only_real_income_and_spending(t *testing.T) {
 }
 
 func Test_run_sql_spending_nets_refunds_against_their_category(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, viewRows())
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sql", "SELECT category, sum(spent) AS spent FROM v_spending GROUP BY category ORDER BY category"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sql", "SELECT category, sum(spent) AS spent FROM v_spending GROUP BY category ORDER BY category"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())

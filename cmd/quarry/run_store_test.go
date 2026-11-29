@@ -23,7 +23,8 @@ import (
 )
 
 func Test_run_stamps_the_store_with_its_format_and_the_build(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -41,7 +42,7 @@ func Test_run_stamps_the_store_with_its_format_and_the_build(t *testing.T) {
 	var stdout, stderr bytes.Buffer
 	before := time.Now().UTC().Truncate(time.Microsecond)
 
-	exitCode := run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr)
+	exitCode := runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr)
 
 	after := time.Now().UTC()
 	require.Equal(t, 0, exitCode, stderr.String())
@@ -137,6 +138,7 @@ func symlinkWithManifest(t *testing.T, home, dir, id, ext string) string {
 }
 
 func Test_run_snapshots_prune_run_twice_never_deletes_the_snapshot_the_recorded_path_resolves_to(t *testing.T) {
+	t.Parallel()
 	recorded := []string{pruneOldest + ".json", pruneOldest + ".sqlite"}
 	newest := []string{pruneNewest + ".json", pruneNewest + ".sqlite"}
 	recordedAndNewest := slices.Concat(recorded, newest)
@@ -236,12 +238,13 @@ func Test_run_snapshots_prune_run_twice_never_deletes_the_snapshot_the_recorded_
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			dir := writeSnapshots(t, home, fiveSnapshots()...)
 			buildStoreFrom(t, home, c.recorded(t, home, dir))
 
-			firstExit, _, firstStderr := runPrune(t, "--keep", "1")
-			secondExit, _, secondStderr := runPrune(t, "--keep", "1")
+			firstExit, _, firstStderr := runPrune(t, home, "--keep", "1")
+			secondExit, _, secondStderr := runPrune(t, home, "--keep", "1")
 
 			require.Equal(t, 0, firstExit, firstStderr)
 			require.Equal(t, 0, secondExit, secondStderr)
@@ -256,17 +259,18 @@ func storeBuiltFromASymlink(t *testing.T, home, ext string) (string, string, str
 	t.Helper()
 	newer := newerSnapshots(1)
 	id, dir := syncThenWrite(t, home, newer...)
-	exitCode, _, stderr := runSyncFrom(t, symlinkWithManifest(t, home, dir, id, ext))
+	exitCode, _, stderr := runSyncFrom(t, home, symlinkWithManifest(t, home, dir, id, ext))
 	require.Equal(t, 0, exitCode, stderr)
 	hardLink(t, snapshotFile(dir, id), snapshotFile(dir, futureLinkID))
 	return id, newer[0].id, dir
 }
 
 func Test_run_snapshots_json_marks_the_target_of_the_symlink_sync_built_the_store_from(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, _, _ := storeBuiltFromASymlink(t, home, ".sqlite")
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	marked, _ := storeIdentity(t, stdout)
@@ -274,11 +278,12 @@ func Test_run_snapshots_json_marks_the_target_of_the_symlink_sync_built_the_stor
 }
 
 func Test_run_snapshots_json_marks_the_target_of_a_symlink_that_spells_its_extension_in_upper_case(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	skipOnCaseSensitiveVolume(t, home)
 	id, _, _ := storeBuiltFromASymlink(t, home, ".SQLITE")
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	marked, _ := storeIdentity(t, stdout)
@@ -286,11 +291,12 @@ func Test_run_snapshots_json_marks_the_target_of_a_symlink_that_spells_its_exten
 }
 
 func Test_run_snapshots_prune_run_twice_keeps_the_target_of_the_symlink_sync_built_the_store_from(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, newerID, dir := storeBuiltFromASymlink(t, home, ".sqlite")
 
-	firstExit, _, firstStderr := runPrune(t, "--keep", "1")
-	secondExit, _, secondStderr := runPrune(t, "--keep", "1")
+	firstExit, _, firstStderr := runPrune(t, home, "--keep", "1")
+	secondExit, _, secondStderr := runPrune(t, home, "--keep", "1")
 
 	require.Equal(t, 0, firstExit, firstStderr)
 	require.Equal(t, 0, secondExit, secondStderr)
@@ -299,6 +305,7 @@ func Test_run_snapshots_prune_run_twice_keeps_the_target_of_the_symlink_sync_bui
 }
 
 func Test_run_sync_from_keeps_the_snapshot_it_names_and_its_newer_hard_link_beyond_the_newest_12(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		// from arranges a way to name id's snapshot in dir and returns the --from value.
@@ -331,13 +338,14 @@ func Test_run_sync_from_keeps_the_snapshot_it_names_and_its_newer_hard_link_beyo
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			older := oldSnapshots(1)
 			id, dir := syncThenWrite(t, home, append(newerSnapshots(keptSnapshots), older...)...)
 			from := c.from(t, home, dir, id)
 			hardLink(t, snapshotFile(dir, id), snapshotFile(dir, futureLinkID))
 
-			exitCode, stdout, stderr := runSyncFrom(t, from)
+			exitCode, stdout, stderr := runSyncFrom(t, home, from)
 
 			require.Equal(t, 0, exitCode, stderr)
 			assert.Regexp(t, `Pruned {4}1 snapshot beyond the newest 12 and the store's own \(`, stdout)
@@ -349,19 +357,20 @@ func Test_run_sync_from_keeps_the_snapshot_it_names_and_its_newer_hard_link_beyo
 }
 
 func Test_run_snapshots_prune_keeps_the_snapshot_sync_was_built_from_under_another_extension_once_that_file_is_gone(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	newer := newerSnapshots(1)
 	id, dir := syncThenWrite(t, home, newer...)
 	backup := filepath.Join(home, "backup")
 	require.NoError(t, os.MkdirAll(backup, 0o700))
 	from := hardLink(t, snapshotFile(dir, id), filepath.Join(backup, id+".db"))
 	hardLink(t, filepath.Join(dir, id+".json"), from+".json")
-	exitCode, _, stderr := runSyncFrom(t, from)
+	exitCode, _, stderr := runSyncFrom(t, home, from)
 	require.Equal(t, 0, exitCode, stderr)
 	require.NoError(t, os.Remove(from))
 	require.NoError(t, os.Remove(from+".json"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "Nothing to delete: 2 snapshots, within the newest one and "+id+", the store's snapshot\n", stdout)
@@ -395,13 +404,13 @@ func storeIdentity(t *testing.T, stdout string) ([]string, string) {
 }
 
 func Test_run_snapshots_prune_dry_run_lists_neither_the_recorded_snapshot_nor_its_hard_link(t *testing.T) {
-	pinLocalZone(t)
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	hardLink(t, snapshotFile(dir, pruneOldest), snapshotFile(dir, linkID))
 	buildStoreFrom(t, home, filepath.Join(dir, pruneOldest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1", "--dry-run")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1", "--dry-run")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)
@@ -415,12 +424,13 @@ func Test_run_snapshots_prune_dry_run_lists_neither_the_recorded_snapshot_nor_it
 }
 
 func Test_run_snapshots_json_marks_only_the_recorded_snapshot_when_another_is_a_hard_link_to_it(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	hardLink(t, snapshotFile(dir, pruneOldest), snapshotFile(dir, linkID))
 	buildStoreFrom(t, home, filepath.Join(dir, pruneOldest+".sqlite"))
 
-	exitCode, stdout, stderr := runSnapshotsJSON(t)
+	exitCode, stdout, stderr := runSnapshotsJSON(t, home)
 
 	require.Equal(t, 0, exitCode, stderr)
 	marked, storeSnapshotID := storeIdentity(t, stdout)
@@ -429,12 +439,13 @@ func Test_run_snapshots_json_marks_only_the_recorded_snapshot_when_another_is_a_
 }
 
 func Test_run_snapshots_prune_json_lists_neither_the_recorded_snapshot_nor_its_hard_link(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, fiveSnapshots()...)
 	hardLink(t, snapshotFile(dir, pruneOldest), snapshotFile(dir, linkID))
 	buildStoreFrom(t, home, filepath.Join(dir, pruneOldest+".sqlite"))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "3", "--json")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "3", "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, ""+
@@ -453,12 +464,13 @@ func Test_run_snapshots_prune_json_lists_neither_the_recorded_snapshot_nor_its_h
 }
 
 func Test_run_snapshots_prune_says_nothing_to_delete_when_only_a_hard_link_of_the_stores_snapshot_lies_beyond_the_newest_n(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, pruneFixture(pruneNewest, newestBytes, time.Date(2026, 9, 30, 18, 30, 0, 0, time.UTC)))
 	hardLink(t, snapshotFile(dir, pruneNewest), snapshotFile(dir, linkID))
 	buildStoreFrom(t, home, snapshotFile(dir, pruneNewest))
 
-	exitCode, stdout, stderr := runPrune(t, "--keep", "1")
+	exitCode, stdout, stderr := runPrune(t, home, "--keep", "1")
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "Nothing to delete: 2 snapshots, within the newest one\n", stdout)
@@ -468,7 +480,8 @@ func Test_run_snapshots_prune_says_nothing_to_delete_when_only_a_hard_link_of_th
 // The store partial and its wal are backdated past the sweep's age gate; a
 // fresh one could belong to another build still in flight.
 func Test_run_removes_stale_store_leftovers_before_syncing(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	storeDir := filepath.Join(home, "Library", "Application Support", "quarry")
 	require.NoError(t, os.MkdirAll(storeDir, 0o700))
@@ -483,7 +496,7 @@ func Test_run_removes_stale_store_leftovers_before_syncing(t *testing.T) {
 	staleWAL := filepath.Join(storeDir, "quarry.duckdb.wal")
 	require.NoError(t, os.WriteFile(staleWAL, []byte("wal"), 0o600))
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -544,6 +557,7 @@ func withFault(f *faultDB) duckstore.Option {
 }
 
 func Test_run_never_replaces_the_store_when_the_build_fails(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		arrange    func(t *testing.T, storeDir string, cancel context.CancelFunc) *faultDB
@@ -610,7 +624,8 @@ func Test_run_never_replaces_the_store_when_the_build_fails(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			storeDir := filepath.Join(home, "Library", "Application Support", "quarry")
 			require.NoError(t, os.MkdirAll(storeDir, 0o700))
 			storePath := filepath.Join(storeDir, "quarry.duckdb")
@@ -627,8 +642,8 @@ func Test_run_never_replaces_the_store_when_the_build_fails(t *testing.T) {
 			fault := c.arrange(t, storeDir, cancel)
 			var stdout, stderr bytes.Buffer
 
-			env := testEnv(&stdout, &stderr)
-			env.NewServer = newServerFactory(env.BuildInfo, os.UserHomeDir, fixedRates(), withFault(fault))
+			env := testEnvIn(home, &stdout, &stderr)
+			env.NewServer = newServerFactory(env.BuildInfo, homeAt(home), fixedRates(), withFault(fault))
 
 			exitCode := runWith(ctx, []string{"sync", "--quicken", bundle.Dir}, env)
 

@@ -70,7 +70,7 @@ func quickenAndReportingBadValues() []badConfigValue {
 func corruptPreviousStore(t *testing.T, home string) {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync"}, &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"sync"}, &stdout, &stderr), stderr.String())
 	require.NoError(t, os.WriteFile(storePathUnder(home), []byte("this is not a database"), 0o600))
 }
 
@@ -94,16 +94,17 @@ func fileDigest(t *testing.T, path string) string {
 }
 
 func Test_run_sync_refuses_a_malformed_config_before_taking_a_snapshot(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	quarryDir := storeDirUnder(home)
 	snapshotsDir := filepath.Join(quarryDir, "snapshots")
 	var goodStdout, goodStderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync"}, &goodStdout, &goodStderr), goodStderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"sync"}, &goodStdout, &goodStderr), goodStderr.String())
 	storeBefore := fileDigest(t, filepath.Join(quarryDir, "quarry.duckdb"))
 	require.NoError(t, os.WriteFile(filepath.Join(quarryDir, "config.toml"), []byte("[snapshots\nkeep = 24\n"), 0o600))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	assert.Equal(t, 1, countFilesWithSuffix(t, snapshotsDir, ".sqlite"))
 	assert.Equal(t, storeBefore, fileDigest(t, filepath.Join(quarryDir, "quarry.duckdb")))
@@ -114,6 +115,7 @@ func Test_run_sync_refuses_a_malformed_config_before_taking_a_snapshot(t *testin
 }
 
 func Test_run_sync_refuses_a_relative_quicken_path(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args func(bundleDir string) []string
@@ -124,11 +126,12 @@ func Test_run_sync_refuses_a_relative_quicken_path(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			bundle := writeStatusFixtureBundle(t, home)
 			writeConfig(t, home, "quicken.path = \"Home.quicken\"\n")
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args(bundle.Dir))
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args(bundle.Dir))
 
 			assert.Empty(t, stdout.String())
 			assert.Equal(t, "quarry: "+configShown+": quicken.path must be a full path or start with ~/, got \"Home.quicken\""+configFix+"\n", stderr.String())
@@ -138,6 +141,7 @@ func Test_run_sync_refuses_a_relative_quicken_path(t *testing.T) {
 }
 
 func Test_run_sync_refuses_a_quicken_path_that_is_not_a_string(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
@@ -148,10 +152,11 @@ func Test_run_sync_refuses_a_quicken_path_that_is_not_a_string(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeConfig(t, home, "quicken.path = 12\n")
 
-			exitCode, stdout, stderr := runCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, c.args)
 
 			assert.Empty(t, stdout.String())
 			assert.Equal(t, "quarry: "+configShown+": quicken.path must be a path in quotes, got 12"+configFix+"\n", stderr.String())
@@ -161,6 +166,7 @@ func Test_run_sync_refuses_a_quicken_path_that_is_not_a_string(t *testing.T) {
 }
 
 func Test_run_sync_refuses_a_bad_config_value_with_the_ruled_copy(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		content string
@@ -210,10 +216,11 @@ func Test_run_sync_refuses_a_bad_config_value_with_the_ruled_copy(t *testing.T) 
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeConfig(t, home, c.content)
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 			assert.Empty(t, stdout.String())
 			assert.Equal(t, "quarry: "+c.line+configFix+"\n", stderr.String())
@@ -223,10 +230,11 @@ func Test_run_sync_refuses_a_bad_config_value_with_the_ruled_copy(t *testing.T) 
 }
 
 func Test_run_refuses_an_account_number_in_an_accounts_list_masked(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "[accounts]\nregistered = [12345678]\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	assert.Empty(t, stdout.String())
 	assert.Equal(t, "quarry: "+configShown+": accounts.registered must hold only account ids in quotes, got ****5678 as item 1"+configFix+"\n", stderr.String())
@@ -234,10 +242,11 @@ func Test_run_refuses_an_account_number_in_an_accounts_list_masked(t *testing.T)
 }
 
 func Test_run_sync_refuses_a_config_it_cannot_read(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	require.NoError(t, os.MkdirAll(filepath.Join(storeDirUnder(home), "config.toml"), 0o700))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	assert.Empty(t, stdout.String())
 	assert.Equal(t, "quarry: cannot read "+configShown+": is a directory"+configFix+"\n", stderr.String())
@@ -275,10 +284,10 @@ func currencyHonouringCommands() []string {
 }
 
 // readCommandFixture builds a store every readCommandArgs invocation reads, with no config file;
-// it returns HOME and each invocation's output, except acb's.
+// it returns the home and each invocation's output, except acb's.
 func readCommandFixture(t *testing.T) (string, map[string]string) {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	rows := cashFlowRows(
 		[]store.Account{chequingAccount("acct-chq", 1), brokerageAccount("acct-cad", 2, "CAD")},
 		spendSplit{id: "s01", account: "acct-chq", category: "cat-salary", currency: "CAD", day: day(2026, 3, 1), cents: 50000},
@@ -302,7 +311,7 @@ func readCommandFixture(t *testing.T) (string, map[string]string) {
 			continue
 		}
 		var stdout, stderr bytes.Buffer
-		require.Equal(t, 0, runWith(context.Background(), args, spendEnv(&stdout, &stderr)), stderr.String())
+		require.Equal(t, 0, runWith(context.Background(), args, spendEnvIn(home, &stdout, &stderr)), stderr.String())
 		before[name] = stdout.String()
 	}
 	require.Contains(t, before["anomalies"], "Bakery")
@@ -311,21 +320,23 @@ func readCommandFixture(t *testing.T) (string, map[string]string) {
 }
 
 // malformedConfigFixture is readCommandFixture followed by a config file that is not valid TOML;
-// it returns each invocation's output from before the file was written.
-func malformedConfigFixture(t *testing.T) map[string]string {
+// it returns the home and each invocation's output from before the file was written.
+func malformedConfigFixture(t *testing.T) (string, map[string]string) {
 	t.Helper()
 	home, before := readCommandFixture(t)
 	writeConfig(t, home, "[snapshots\nkeep = 24\n")
 
-	return before
+	return home, before
 }
 
 func Test_run_read_commands_refuse_a_malformed_config(t *testing.T) {
-	malformedConfigFixture(t)
+	t.Parallel()
+	home, _ := malformedConfigFixture(t)
 
 	for name, args := range readCommandArgs() {
 		t.Run(name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), args)
+			t.Parallel()
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -335,12 +346,14 @@ func Test_run_read_commands_refuse_a_malformed_config(t *testing.T) {
 }
 
 func Test_run_read_commands_refuse_a_masked_account_list(t *testing.T) {
+	t.Parallel()
 	home, _ := readCommandFixture(t)
 	writeConfig(t, home, "[accounts]\nregistered = [12345678]\n")
 
 	for name, args := range readCommandArgs() {
 		t.Run(name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), args)
+			t.Parallel()
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -350,6 +363,7 @@ func Test_run_read_commands_refuse_a_masked_account_list(t *testing.T) {
 }
 
 func Test_run_read_commands_refuse_a_bad_acb_adjustment(t *testing.T) {
+	t.Parallel()
 	home, _ := readCommandFixture(t)
 	const item = "[[acb.adjustment]]\nsecurity = \"sec-41\"\ndate = 2024-12-31\nreturn-of-capital = "
 	const amountMust = ": acb.adjustment item 2: return-of-capital must be an amount in CAD above 0 with at most two decimals, such as 12.34, got "
@@ -357,7 +371,8 @@ func Test_run_read_commands_refuse_a_bad_acb_adjustment(t *testing.T) {
 
 	for name, args := range readCommandArgs() {
 		t.Run(name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), args)
+			t.Parallel()
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, args)
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -367,14 +382,16 @@ func Test_run_read_commands_refuse_a_bad_acb_adjustment(t *testing.T) {
 }
 
 func Test_run_read_commands_ignore_a_malformed_config_when_given_a_currency(t *testing.T) {
-	before := malformedConfigFixture(t)
+	t.Parallel()
+	home, before := malformedConfigFixture(t)
 	args := readCommandArgs()
 	names := currencyHonouringCommands()
 	require.NotEmpty(t, names)
 
 	for _, name := range names {
 		t.Run(name, func(t *testing.T) {
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), append(args[name], "--currency", "CAD"))
+			t.Parallel()
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append(args[name], "--currency", "CAD"))
 
 			assert.Equal(t, before[name], stdout.String())
 			assert.Empty(t, stderr.String())
@@ -384,11 +401,13 @@ func Test_run_read_commands_ignore_a_malformed_config_when_given_a_currency(t *t
 }
 
 func Test_run_accounts_and_acb_refuse_a_malformed_config_even_when_given_a_currency(t *testing.T) {
+	t.Parallel()
 	for _, command := range []string{"accounts", "acb"} {
 		t.Run(command, func(t *testing.T) {
-			malformedConfigFixture(t)
+			t.Parallel()
+			home, _ := malformedConfigFixture(t)
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{command, "--currency", "CAD"})
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{command, "--currency", "CAD"})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -398,9 +417,10 @@ func Test_run_accounts_and_acb_refuse_a_malformed_config_even_when_given_a_curre
 }
 
 func Test_run_sql_ignores_a_malformed_config(t *testing.T) {
-	malformedConfigFixture(t)
+	t.Parallel()
+	home, _ := malformedConfigFixture(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"sql", "SELECT name FROM accounts"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"sql", "SELECT name FROM accounts"})
 
 	assert.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Chequing")
@@ -408,9 +428,10 @@ func Test_run_sql_ignores_a_malformed_config(t *testing.T) {
 }
 
 func Test_run_search_ignores_a_malformed_config(t *testing.T) {
-	malformedConfigFixture(t)
+	t.Parallel()
+	home, _ := malformedConfigFixture(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"search"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"search"})
 
 	assert.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Costco")
@@ -418,10 +439,11 @@ func Test_run_search_ignores_a_malformed_config(t *testing.T) {
 }
 
 func Test_run_mcp_search_transactions_ignores_a_malformed_config(t *testing.T) {
-	malformedConfigFixture(t)
+	t.Parallel()
+	home, _ := malformedConfigFixture(t)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startClockedMCP(ctx, t)
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "search_transactions", Arguments: map[string]any{}})
 	require.NoError(t, err)
@@ -436,9 +458,10 @@ func Test_run_mcp_search_transactions_ignores_a_malformed_config(t *testing.T) {
 }
 
 func Test_run_spend_refuses_a_bad_flag_before_reading_a_malformed_config(t *testing.T) {
-	malformedConfigFixture(t)
+	t.Parallel()
+	home, _ := malformedConfigFixture(t)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--since", "bogus"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--since", "bogus"})
 
 	assert.Equal(t, 2, exitCode)
 	assert.Empty(t, stdout.String())
@@ -446,10 +469,11 @@ func Test_run_spend_refuses_a_bad_flag_before_reading_a_malformed_config(t *test
 }
 
 func Test_run_findings_refuses_a_bad_config_before_looking_for_a_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "snapshots.keep = 0\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -457,10 +481,11 @@ func Test_run_findings_refuses_a_bad_config_before_looking_for_a_store(t *testin
 }
 
 func Test_run_findings_refuses_a_bad_reporting_currency_before_looking_for_a_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "reporting.currency = \"EUR\"\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -468,12 +493,13 @@ func Test_run_findings_refuses_a_bad_reporting_currency_before_looking_for_a_sto
 }
 
 func Test_run_findings_lists_after_warning_about_an_unknown_config_key(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows([]store.Account{chequingAccount("acct-1", 1)},
 		spendSplit{id: "1", account: "acct-1", category: "cat-fuel", payee: "payee-costco", currency: "CAD", day: day(2026, 9, 1), cents: -4500}))
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"findings"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"findings"})
 
 	assert.Equal(t, 0, exitCode)
 	assert.Equal(t, "No open findings\n", stdout.String())
@@ -481,12 +507,13 @@ func Test_run_findings_lists_after_warning_about_an_unknown_config_key(t *testin
 }
 
 func Test_run_sync_warns_about_unknown_config_keys_before_its_own_warnings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n"+
@@ -495,12 +522,13 @@ func Test_run_sync_warns_about_unknown_config_keys_before_its_own_warnings(t *te
 }
 
 func Test_run_sync_warns_about_a_config_key_that_differs_from_a_known_one_only_in_letter_case(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "[Snapshots]\nKeep = 50\n")
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key Snapshots; quarry ignores it\n"+
@@ -509,12 +537,13 @@ func Test_run_sync_warns_about_a_config_key_that_differs_from_a_known_one_only_i
 }
 
 func Test_run_sync_json_lists_config_warnings_before_its_own_without_the_prefix(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -528,12 +557,13 @@ func Test_run_sync_json_lists_config_warnings_before_its_own_without_the_prefix(
 }
 
 func Test_run_sync_json_lists_the_history_warning_after_the_config_warning_without_the_prefix(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -547,12 +577,13 @@ func Test_run_sync_json_lists_the_history_warning_after_the_config_warning_witho
 }
 
 func Test_run_sync_quotes_an_unknown_config_key_that_is_not_a_bare_key(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "\"snapshots.keep\" = 5\n")
 
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync"})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key \"snapshots.keep\"; quarry ignores it\n"+
@@ -561,12 +592,13 @@ func Test_run_sync_quotes_an_unknown_config_key_that_is_not_a_bare_key(t *testin
 }
 
 func Test_run_sync_json_lists_a_quoted_unknown_config_key_without_the_prefix(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "\"a\\nb\" = 1\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -580,12 +612,13 @@ func Test_run_sync_json_lists_a_quoted_unknown_config_key_without_the_prefix(t *
 }
 
 func Test_run_sync_from_json_names_the_config_file_by_its_absolute_path_and_stderr_abbreviates_it(t *testing.T) {
-	home := newHome(t)
-	syncBundle(t, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
+	t.Parallel()
+	home := newTestHome(t)
+	syncBundleIn(t, home, writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing"))
 	manifest := onlyFileWithSuffix(t, filepath.Join(storeDirUnder(home), "snapshots"), ".json")
 	writeConfig(t, home, "snapshot.keep = 3\n")
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", strings.TrimSuffix(filepath.Base(manifest), ".json"), "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", strings.TrimSuffix(filepath.Base(manifest), ".json"), "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
@@ -597,20 +630,23 @@ func Test_run_sync_from_json_names_the_config_file_by_its_absolute_path_and_stde
 }
 
 func Test_run_spend_warns_about_an_unknown_config_key_and_json_names_it_absolutely(t *testing.T) {
+	t.Parallel()
 	t.Run("text", func(t *testing.T) {
+		t.Parallel()
 		home, _ := readCommandFixture(t)
 		writeConfig(t, home, "snapshot.keep = 3\n")
 
-		exitCode, _, stderr := runSpendCapture(context.Background(), readCommandArgs()["spend"])
+		exitCode, _, stderr := runSpendCaptureIn(context.Background(), home, readCommandArgs()["spend"])
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n", stderr.String())
 	})
 	t.Run("json", func(t *testing.T) {
+		t.Parallel()
 		home, _ := readCommandFixture(t)
 		writeConfig(t, home, "snapshot.keep = 3\n")
 
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), append(readCommandArgs()["spend"], "--json"))
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append(readCommandArgs()["spend"], "--json"))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {

@@ -30,7 +30,8 @@ const (
 )
 
 func Test_run_sync_gives_each_investment_transaction_that_moves_cash_a_row_in_transactions(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	brokeragePK, _, positionPK := brokerageHoldingAcme(b)
@@ -81,7 +82,8 @@ func Test_run_sync_gives_each_investment_transaction_that_moves_cash_a_row_in_tr
 }
 
 func Test_run_sync_gives_a_reinvested_dividend_no_row_and_no_income(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	brokeragePK, _, positionPK := brokerageHoldingAcme(b)
@@ -110,7 +112,8 @@ func Test_run_sync_gives_a_reinvested_dividend_no_row_and_no_income(t *testing.T
 }
 
 func Test_run_sync_pairs_an_investment_transfer_entry_and_gives_an_entry_less_investment_one_uncategorized_split(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	inReports := new(int64(1))
@@ -149,7 +152,8 @@ func Test_run_sync_pairs_an_investment_transfer_entry_and_gives_an_entry_less_in
 }
 
 func Test_run_sync_twice_reproduces_investment_cash_ids_and_keeps_an_ignored_uncategorized_finding_ignored(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Brokerage", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
@@ -158,13 +162,13 @@ func Test_run_sync_twice_reproduces_investment_cash_ids_and_keeps_an_ignored_unc
 	dividendEntry := b.Entry(v9fixture.EntryRow{Parent: dividendPK, Amount: "12.00"})
 	miscPK := b.InvestmentTransaction(v9fixture.TransactionRow{Account: brokeragePK, Type: &miscIncomeCode, Amount: "5.00", PostedDate: &day})
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 	findingID := storeTextRows(t, home, "SELECT id FROM findings WHERE type = 'uncategorized'")
 	require.Len(t, findingID, 1, "one no-payee uncategorized finding covers both cash rows")
 	editStore(t, home, "UPDATE findings SET first_found_at = TIMESTAMP '2026-03-01 00:00:00'")
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%q]\n[accounts]\nnon-registered = [\"acct-%d\"]\n", findingID[0], brokeragePK))
 
-	syncBundle(t, bundle)
+	syncBundleIn(t, home, bundle)
 
 	wantTxns := []string{fmt.Sprintf("txn-%d", dividendPK), fmt.Sprintf("txn-%d", miscPK)}
 	wantSplits := []string{fmt.Sprintf("split-%d", dividendEntry), fmt.Sprintf("split-itxn-%d", miscPK)}
@@ -175,7 +179,7 @@ func Test_run_sync_twice_reproduces_investment_cash_ids_and_keeps_an_ignored_unc
 	assert.Equal(t, []string{findingID[0] + "|2026-03-01 00:00:00"},
 		storeTextRows(t, home, "SELECT id || '|' || CAST(first_found_at AS VARCHAR) FROM findings WHERE type = 'uncategorized'"))
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"findings"}, &stdout, &stderr), stderr.String())
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"findings"}, &stdout, &stderr), stderr.String())
 	assert.Equal(t, "No open findings; 1 ignored not shown (--status all)\n", stdout.String())
 }
 
@@ -191,14 +195,14 @@ const (
 func syncInvestmentFixture(t *testing.T, home string, b *v9fixture.Builder) {
 	t.Helper()
 	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
-	exitCode, _, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, _, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 	require.Equal(t, 0, exitCode, stderr.String())
 }
 
-// syncedHome syncs b under a fresh HOME and returns that HOME.
+// syncedHome syncs b under a fresh home and returns that home.
 func syncedHome(t *testing.T, b *v9fixture.Builder) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	syncInvestmentFixture(t, home, b)
 	return home
 }
@@ -260,9 +264,10 @@ func cashFlowByCategory(t *testing.T, home string) map[string]string {
 }
 
 func Test_run_cashflow_counts_investment_dividends_interest_and_capital_gains_as_income_and_buys_and_sells_as_neither(t *testing.T) {
+	t.Parallel()
 	home := syncedHome(t, incomeAndTradesFixture())
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Cash flow 2026-03-01 to 2026-03-31 in all accounts, amounts in CAD\n\n"+
@@ -280,11 +285,13 @@ func Test_run_cashflow_counts_investment_dividends_interest_and_capital_gains_as
 }
 
 func Test_run_cashflow_for_the_brokerage_account_reports_its_investment_income(t *testing.T) {
-	syncedHome(t, incomeAndTradesFixture())
+	t.Parallel()
+	home := syncedHome(t, incomeAndTradesFixture())
 	args := []string{"--account", "Brokerage", "--since", "2026-03", "--until", "2026-03"}
 
 	t.Run("text", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"cashflow"}, args...))
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"cashflow"}, args...))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, "Cash flow 2026-03-01 to 2026-03-31 in Brokerage, amounts in CAD\n\n"+
@@ -295,7 +302,8 @@ func Test_run_cashflow_for_the_brokerage_account_reports_its_investment_income(t
 	})
 
 	t.Run("json", func(t *testing.T) {
-		doc, _ := runCashFlowJSON(t, args...)
+		t.Parallel()
+		doc, _ := runCashFlowJSON(t, home, args...)
 
 		require.Len(t, doc.Totals, 1)
 		assert.Equal(t, "19.00", doc.Totals[0].Income)
@@ -305,9 +313,10 @@ func Test_run_cashflow_for_the_brokerage_account_reports_its_investment_income(t
 }
 
 func Test_run_spend_counts_investment_margin_interest_as_spending(t *testing.T) {
-	syncedHome(t, marginInterestFixture())
+	t.Parallel()
+	home := syncedHome(t, marginInterestFixture())
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"spend", "--since", "2026-03", "--until", "2026-03"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"spend", "--since", "2026-03", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	const row = "%-15s  %-8s  %5s\n"
@@ -320,11 +329,13 @@ func Test_run_spend_counts_investment_margin_interest_as_spending(t *testing.T) 
 }
 
 func Test_run_spend_for_the_brokerage_account_reports_its_margin_interest(t *testing.T) {
-	syncedHome(t, marginInterestFixture())
+	t.Parallel()
+	home := syncedHome(t, marginInterestFixture())
 	args := []string{"--account", "Brokerage", "--since", "2026-03", "--until", "2026-03"}
 
 	t.Run("text", func(t *testing.T) {
-		exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"spend"}, args...))
+		t.Parallel()
+		exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		const row = "%-15s  %-8s  %5s\n"
@@ -336,7 +347,8 @@ func Test_run_spend_for_the_brokerage_account_reports_its_margin_interest(t *tes
 	})
 
 	t.Run("json", func(t *testing.T) {
-		doc, _ := runSpendJSON(t, args...)
+		t.Parallel()
+		doc, _ := runSpendJSON(t, home, args...)
 
 		require.Len(t, doc.Rows, 1)
 		require.NotNil(t, doc.Rows[0].Category)
@@ -348,6 +360,7 @@ func Test_run_spend_for_the_brokerage_account_reports_its_margin_interest(t *tes
 }
 
 func Test_run_cashflow_counts_investment_income_and_margin_interest_in_a_retirement_account(t *testing.T) {
+	t.Parallel()
 	b := v9fixture.NewBuilder()
 	retirementPK := b.Account(v9fixture.AccountRow{Name: "Retirement", Type: "RETIREMENTIRA", Currency: "CAD", Active: true})
 	dividendsPK := b.Category(v9fixture.TagRow{Name: "Dividends", Type: new(int64(categoryKindIncome))})
@@ -355,9 +368,9 @@ func Test_run_cashflow_counts_investment_income_and_margin_interest_in_a_retirem
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	investmentCash(b, day, investmentCodeDividend, dividendsPK, inAccount(retirementPK, "6.00"))
 	investmentCash(b, day, investmentCodeMarginInterest, marginPK, inAccount(retirementPK, "-2.00"))
-	syncedHome(t, b)
+	home := syncedHome(t, b)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"cashflow", "--account", "Retirement", "--since", "2026-03", "--until", "2026-03"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"cashflow", "--account", "Retirement", "--since", "2026-03", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Cash flow 2026-03-01 to 2026-03-31 in Retirement, amounts in CAD\n\n"+
@@ -368,6 +381,7 @@ func Test_run_cashflow_counts_investment_income_and_margin_interest_in_a_retirem
 }
 
 func Test_run_cashflow_classifies_miscellaneous_investment_cash_by_its_category_not_its_action(t *testing.T) {
+	t.Parallel()
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Brokerage", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 	rebatesPK := b.Category(v9fixture.TagRow{Name: "Rebates", Type: new(int64(categoryKindIncome))})
@@ -380,7 +394,7 @@ func Test_run_cashflow_classifies_miscellaneous_investment_cash_by_its_category_
 	investmentCash(b, day, investmentCodeMiscExpense, adjustmentsPK, inAccount(brokeragePK, "-3.00"))
 	home := syncedHome(t, b)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Cash flow 2026-03-01 to 2026-03-31 in all accounts, amounts in CAD\n\n"+
@@ -396,15 +410,16 @@ func Test_run_cashflow_classifies_miscellaneous_investment_cash_by_its_category_
 }
 
 func Test_run_cashflow_counts_an_uncategorized_investment_transaction_by_its_sign(t *testing.T) {
+	t.Parallel()
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Brokerage", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 	day := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
 	investmentCash(b, day, investmentCodeMiscIncome, 0, inAccount(brokeragePK, "9.00"))
 	investmentCash(b, day, investmentCodeMiscIncome, 0, inAccount(brokeragePK, "2.50"))
 	investmentCash(b, day, investmentCodeMiscExpense, 0, inAccount(brokeragePK, "-5.00"))
-	syncedHome(t, b)
+	home := syncedHome(t, b)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"cashflow", "--since", "2026-03", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Cash flow 2026-03-01 to 2026-03-31 in all accounts, amounts in CAD\n\n"+
@@ -431,6 +446,7 @@ func marginInterestChargesFixture(when func(i int) time.Time, amounts ...string)
 }
 
 func Test_run_anomalies_lists_a_margin_interest_charge_against_its_categorys_earlier_charges(t *testing.T) {
+	t.Parallel()
 	amounts := []string{"-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-20.00", "-150.00"}
 	b := marginInterestChargesFixture(func(i int) time.Time {
 		if i < 10 {
@@ -438,9 +454,9 @@ func Test_run_anomalies_lists_a_margin_interest_charge_against_its_categorys_ear
 		}
 		return time.Date(2026, time.March, 2, 0, 0, 0, 0, time.UTC)
 	}, amounts...)
-	syncedHome(t, b)
+	home := syncedHome(t, b)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -450,12 +466,13 @@ func Test_run_anomalies_lists_a_margin_interest_charge_against_its_categorys_ear
 }
 
 func Test_run_anomalies_counts_a_margin_interest_charge_of_100_or_more_with_no_history_as_not_judged(t *testing.T) {
+	t.Parallel()
 	b := marginInterestChargesFixture(func(i int) time.Time {
 		return time.Date(2026, time.March, 1+i, 0, 0, 0, 0, time.UTC)
 	}, "-20.00", "-30.00", "-150.00")
-	syncedHome(t, b)
+	home := syncedHome(t, b)
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"anomalies"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"anomalies"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -483,9 +500,10 @@ func marginInterestAndNetflixFixture() *v9fixture.Builder {
 }
 
 func Test_run_recurring_finds_no_series_in_investment_rows_that_have_no_payee(t *testing.T) {
-	syncedHome(t, marginInterestAndNetflixFixture())
+	t.Parallel()
+	home := syncedHome(t, marginInterestAndNetflixFixture())
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"recurring"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"recurring"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -496,9 +514,10 @@ func Test_run_recurring_finds_no_series_in_investment_rows_that_have_no_payee(t 
 }
 
 func Test_run_spend_by_payee_puts_margin_interest_in_the_no_payee_bucket(t *testing.T) {
-	syncedHome(t, marginInterestAndNetflixFixture())
+	t.Parallel()
+	home := syncedHome(t, marginInterestAndNetflixFixture())
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--by", "payee"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--by", "payee"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())

@@ -23,13 +23,6 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
-// syncBundle runs sync on bundle under the test's HOME, failing t unless it succeeds.
-func syncBundle(t *testing.T, bundle v9fixture.Bundle) {
-	t.Helper()
-	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr), stderr.String())
-}
-
 // syncBundleIn runs sync on bundle under home, failing t unless it succeeds.
 func syncBundleIn(t *testing.T, home string, bundle v9fixture.Bundle) {
 	t.Helper()
@@ -88,18 +81,6 @@ func replaceStore(t *testing.T, home string, rows store.Rows) {
 	t.Helper()
 	_, err := duckstore.New(storeDirUnder(home)).Replace(context.Background(), rows)
 	require.NoError(t, err)
-}
-
-// spendEnv is an env writing to stdout and stderr, with the clock at 2026-09-29 12:00 UTC.
-func spendEnv(stdout, stderr *bytes.Buffer) cli.Env {
-	return spendEnvAt(stdout, stderr, time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC))
-}
-
-// spendEnvAt is spendEnv with the clock at now.
-func spendEnvAt(stdout, stderr *bytes.Buffer, now time.Time) cli.Env {
-	e := testEnv(stdout, stderr)
-	e.Now = func() time.Time { return now }
-	return e
 }
 
 // spendEnvIn is spendEnv over testEnvIn(home).
@@ -258,12 +239,6 @@ type mcpPeer struct {
 	stdout, stderr *bytes.Buffer
 }
 
-// startMCP runs quarry mcp over pipes, lets tweak adjust its Env, and connects a client.
-func startMCP(ctx context.Context, t *testing.T, tweak func(*cli.Env)) *mcpPeer {
-	t.Helper()
-	return startMCPWith(ctx, t, os.UserHomeDir, tweak)
-}
-
 // startMCPIn is startMCP over home ("" for an unset $HOME).
 func startMCPIn(ctx context.Context, t *testing.T, home string, tweak func(*cli.Env)) *mcpPeer {
 	t.Helper()
@@ -347,20 +322,9 @@ type syncStatusDocument struct {
 	} `json:"snapshot"`
 }
 
-// newStatusPeer sets a fresh HOME, lets seed build the store under it, and connects a client to quarry mcp.
-func newStatusPeer(t *testing.T, seed func(t *testing.T, home string)) (context.Context, *mcpPeer) {
+// newStatusPeerIn lets seed build the store under home and connects a client to quarry mcp over it.
+func newStatusPeerIn(t *testing.T, home string, seed func(t *testing.T, home string)) (context.Context, *mcpPeer) {
 	t.Helper()
-	home := t.TempDir()
-	t.Setenv("HOME", home)
-	seed(t, home)
-	return startStatusPeer(t)
-}
-
-// newStatusPeerIn makes a fresh home, lets seed build the store under it, and connects a client to
-// quarry mcp over it.
-func newStatusPeerIn(t *testing.T, seed func(t *testing.T, home string)) (context.Context, *mcpPeer) {
-	t.Helper()
-	home := newTestHome(t)
 	seed(t, home)
 	return startStatusPeerIn(t, home)
 }
@@ -371,14 +335,6 @@ func startStatusPeerIn(t *testing.T, home string) (context.Context, *mcpPeer) {
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	t.Cleanup(cancel)
 	return ctx, startMCPIn(ctx, t, home, func(*cli.Env) {})
-}
-
-// startStatusPeer connects a client to quarry mcp over the HOME the test already set.
-func startStatusPeer(t *testing.T) (context.Context, *mcpPeer) {
-	t.Helper()
-	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
-	t.Cleanup(cancel)
-	return ctx, startMCP(ctx, t, func(*cli.Env) {})
 }
 
 func callSyncStatus(ctx context.Context, t *testing.T, peer *mcpPeer) *sdk.CallToolResult {
@@ -473,22 +429,6 @@ func (s skillText) description() string {
 	return ""
 }
 
-// newHome points HOME at a fresh temporary directory, as every test of a command that reads
-// quarry's store or config needs, and returns it.
-func newHome(tb testing.TB) string {
-	tb.Helper()
-	home := tb.TempDir()
-	tb.Setenv("HOME", home)
-	return home
-}
-
-// runCapture runs the command line over testEnv, returning its exit code and what it wrote to
-// stdout and stderr.
-func runCapture(ctx context.Context, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
-	var stdout, stderr bytes.Buffer
-	return run(ctx, args, &stdout, &stderr), &stdout, &stderr
-}
-
 // runCaptureIn is runCapture over testEnvIn(home).
 func runCaptureIn(ctx context.Context, home string, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
@@ -505,18 +445,6 @@ func runSpendCaptureIn(ctx context.Context, home string, args []string) (int, *b
 func runSpendCaptureAtIn(ctx context.Context, home string, args []string, now time.Time) (int, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
 	return runWith(ctx, args, spendEnvAtIn(home, &stdout, &stderr, now)), &stdout, &stderr
-}
-
-// runSpendCapture is runCapture over spendEnv's clock.
-func runSpendCapture(ctx context.Context, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
-	var stdout, stderr bytes.Buffer
-	return runWith(ctx, args, spendEnv(&stdout, &stderr)), &stdout, &stderr
-}
-
-// runSpendCaptureAt is runCapture over spendEnvAt's clock set to now.
-func runSpendCaptureAt(ctx context.Context, args []string, now time.Time) (int, *bytes.Buffer, *bytes.Buffer) {
-	var stdout, stderr bytes.Buffer
-	return runWith(ctx, args, spendEnvAt(&stdout, &stderr, now)), &stdout, &stderr
 }
 
 // openStoreReadOnly opens the store under home read-only until the test ends.

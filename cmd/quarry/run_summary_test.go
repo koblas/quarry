@@ -75,21 +75,21 @@ func summaryRows(kioskFixed bool) store.Rows {
 	return rows
 }
 
-// seedSummaryStore builds the store under a temp HOME twice, so the second build fixes Kiosk's finding and
-// finds Pharmacy's while Shell's carries; it returns that HOME.
+// seedSummaryStore builds the store under a fresh home twice, so the second build fixes Kiosk's finding and
+// finds Pharmacy's while Shell's carries; it returns that home.
 func seedSummaryStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStore(t, home, summaryRows(false))
 	replaceStore(t, home, summaryRows(true))
 	return home
 }
 
 func Test_run_summary_prints_last_months_summary(t *testing.T) {
-	seedSummaryStore(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := seedSummaryStore(t)
 	var stdout, stderr bytes.Buffer
-	env := spendEnvAt(&stdout, &stderr, summaryClock)
+	env := spendEnvAtIn(home, &stdout, &stderr, summaryClock)
 	env.NewServer = func(context.Context, ...snapshot.Option) (*snapshot.Server, error) {
 		t.Error("summary resolved a Quicken path")
 		return nil, errSummaryBuiltSyncServer
@@ -117,10 +117,11 @@ func Test_run_summary_prints_last_months_summary(t *testing.T) {
 }
 
 func Test_run_summary_defaults_to_the_month_before_the_local_day_not_the_utc_day(t *testing.T) {
-	seedSummaryStore(t)
+	t.Parallel()
+	home := seedSummaryStore(t)
 	lateOnSeptember30 := time.Date(2026, time.September, 30, 21, 0, 0, 0, time.FixedZone("UTC-4", -4*60*60))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, lateOnSeptember30)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, lateOnSeptember30)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.True(t, strings.HasPrefix(stdout.String(), "Summary of August 2026 (2026-08-01 to 2026-08-31), amounts in CAD\n"), stdout.String())
@@ -159,10 +160,11 @@ func summaryNativeRows() store.Rows {
 }
 
 func Test_run_summary_lists_cad_and_usd_separately_with_native(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, summaryNativeRows())
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--currency", "native"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--currency", "native"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Summary of September 2026 (2026-09-01 to 2026-09-30)\n\n"+
@@ -189,14 +191,15 @@ func Test_run_summary_lists_cad_and_usd_separately_with_native(t *testing.T) {
 }
 
 func Test_run_summary_counts_a_type_without_a_balance_on_the_first_month_end_as_zero_in_the_change(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	card := store.Account{ID: "acct-card", SourceID: 2, Name: "Card", Type: "credit_card", Currency: "CAD", Active: true}
 	replaceStore(t, home, spendRows([]store.Account{chequingAccount("acct-cad", 1), card},
 		spendSplit{id: "cad-aug", account: "acct-cad", currency: "CAD", day: day(2026, time.August, 15), cents: 100_000},
 		spendSplit{id: "card-sep", account: "acct-card", currency: "CAD", day: day(2026, time.September, 10), cents: -5_000},
 	))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "\nNet worth at each month end 2026-08-31 to 2026-09-30, amounts in CAD\n\n"+
@@ -207,12 +210,12 @@ func Test_run_summary_counts_a_type_without_a_balance_on_the_first_month_end_as_
 }
 
 func Test_run_summary_anomalies_section_equals_quarry_anomalies_of_the_month(t *testing.T) {
-	seedSummaryStore(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := seedSummaryStore(t)
 
-	summaryCode, summary, summaryErr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClock)
+	summaryCode, summary, summaryErr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClock)
 	require.Equal(t, 0, summaryCode, summaryErr.String())
-	anomaliesCode, anomalies, anomaliesErr := runSpendCaptureAt(context.Background(),
+	anomaliesCode, anomalies, anomaliesErr := runSpendCaptureAtIn(context.Background(), home,
 		[]string{"anomalies", "--since", "2026-09", "--until", "2026-09"}, summaryClock)
 	require.Equal(t, 0, anomaliesCode, anomaliesErr.String())
 
@@ -251,10 +254,11 @@ func firstMonthRows() store.Rows {
 }
 
 func Test_run_summary_shows_no_change_in_the_first_month_of_data_and_warns_when_the_snapshot_time_is_unknown(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, firstMonthRows())
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", "2026-09"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", "2026-09"}, summaryClock)
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, septemberTimeUnknownWarning, stderr.String())
@@ -262,11 +266,11 @@ func Test_run_summary_shows_no_change_in_the_first_month_of_data_and_warns_when_
 }
 
 func Test_run_summary_shows_no_change_in_the_first_month_of_data_without_a_warning_when_the_snapshot_covers_it(t *testing.T) {
-	home := newHome(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, withSnapshotTaken(firstMonthRows(), summaryTakenAt))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", "2026-09"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", "2026-09"}, summaryClock)
 
 	require.Equal(t, 0, exitCode)
 	assert.Empty(t, stderr.String())
@@ -274,7 +278,8 @@ func Test_run_summary_shows_no_change_in_the_first_month_of_data_without_a_warni
 }
 
 func Test_run_summary_says_so_in_a_month_with_no_unusual_charge_and_no_new_recurring_charge(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	chequing := chequingAccount("acct-cad", 1)
 	txns := make([]chargeTxn, 0, 7)
 	txns = append(txns, summaryTxn(chequing.ID, "Employer", "cat-fuel", day(2026, time.January, 2), 500_000))
@@ -286,7 +291,7 @@ func Test_run_summary_says_so_in_a_month_with_no_unusual_charge_and_no_new_recur
 	txns = append(txns, summaryTxn(chequing.ID, "Bell Canada", "cat-groceries", day(2026, time.September, 14), -10000))
 	replaceStore(t, home, chargeRows([]store.Account{chequing}, txns...))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClock)
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, septemberTimeUnknownWarning, stderr.String())
@@ -308,12 +313,13 @@ func Test_run_summary_says_so_in_a_month_with_no_unusual_charge_and_no_new_recur
 }
 
 func Test_run_summary_counts_a_large_charge_with_too_little_history_as_not_judged_in_the_empty_section(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	chequing := chequingAccount("acct-cad", 1)
 	replaceStore(t, home, chargeRows([]store.Account{chequing},
 		summaryTxn(chequing.ID, "Appliance Store", "cat-groceries", day(2026, time.September, 12), -15000)))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", "2026-09"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", "2026-09"}, summaryClock)
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, septemberTimeUnknownWarning, stderr.String())
@@ -330,10 +336,11 @@ const noTransactionsSeptemberRest = "Unusually large charges 2026-09-01 to 2026-
 	"No account has a balance on 2026-08-31 or 2026-09-30.\n"
 
 func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transactions_and_a_month_before_all_data(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		args []string
-		seed func(t *testing.T)
+		seed func(t *testing.T) string // builds the store under a fresh home, which it returns
 		top  string
 		rest string
 		// stderr is empty unless the store records no snapshot time, as chargeRows leaves it.
@@ -343,10 +350,11 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 			name:   "store without transactions, snapshot time unknown",
 			stderr: septemberTimeUnknownWarning,
 			args:   []string{"summary"},
-			seed: func(t *testing.T) {
+			seed: func(t *testing.T) string {
 				t.Helper()
-				home := newHome(t)
+				home := newTestHome(t)
 				replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}))
+				return home
 			},
 			top: "Summary of September 2026 (2026-09-01 to 2026-09-30), amounts in CAD\n\n" +
 				"Snapshot  20260929T000000Z, time taken not recorded in its manifest\n" +
@@ -357,11 +365,11 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 		{
 			name: "store without transactions, snapshot taken after the month ended",
 			args: []string{"summary"},
-			seed: func(t *testing.T) {
+			seed: func(t *testing.T) string {
 				t.Helper()
-				home := newHome(t)
-				pinLocalZone(t)
+				home := newTestHome(t)
 				replaceStore(t, home, withSnapshotTaken(chargeRows([]store.Account{chequingAccount("acct-cad", 1)}), summaryTakenAt))
+				return home
 			},
 			top: "Summary of September 2026 (2026-09-01 to 2026-09-30), amounts in CAD\n\n" +
 				"Snapshot  20260929T000000Z, taken 2026-10-01 09:05 EDT (4 days ago)\n" +
@@ -372,10 +380,9 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 		{
 			name: "month before all data",
 			args: []string{"summary", "--month", "2020-01"},
-			seed: func(t *testing.T) {
+			seed: func(t *testing.T) string {
 				t.Helper()
-				seedSummaryStore(t)
-				pinLocalZone(t)
+				return seedSummaryStore(t)
 			},
 			top: "Summary of January 2020 (2020-01-01 to 2020-01-31), amounts in CAD\n\n" +
 				"Snapshot  20261001T130512Z, taken 2026-10-01 09:05 EDT (4 days ago)\n" +
@@ -392,10 +399,9 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 		{
 			name: "empty month between data",
 			args: []string{"summary", "--month", "2026-03"},
-			seed: func(t *testing.T) {
+			seed: func(t *testing.T) string {
 				t.Helper()
-				seedSummaryStore(t)
-				pinLocalZone(t)
+				return seedSummaryStore(t)
 			},
 			top: "Summary of March 2026 (2026-03-01 to 2026-03-31), amounts in CAD\n\n" +
 				"Snapshot  20261001T130512Z, taken 2026-10-01 09:05 EDT (4 days ago)\n" +
@@ -416,9 +422,10 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			c.seed(t)
+			t.Parallel()
+			home := c.seed(t)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), c.args, summaryClock)
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, c.args, summaryClock)
 
 			require.Equal(t, 0, exitCode)
 			assert.Equal(t, c.stderr, stderr.String())
@@ -428,7 +435,8 @@ func Test_run_summary_prints_the_ruled_empty_lines_for_a_store_without_transacti
 }
 
 func Test_run_summary_shows_no_change_in_native_when_no_currency_has_a_balance_on_the_first_month_end(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	chequing, usd := chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)
 	usdDeposit := chargeTxn{
 		id: "usd-deposit", account: usd.ID, payee: "Employer", currency: "USD", day: day(2026, time.September, 6),
@@ -437,7 +445,7 @@ func Test_run_summary_shows_no_change_in_native_when_no_currency_has_a_balance_o
 	replaceStore(t, home, chargeRows([]store.Account{chequing, usd},
 		summaryTxn(chequing.ID, "Employer", "cat-fuel", day(2026, time.September, 5), 100_000), usdDeposit))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", "2026-09", "--currency", "native"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", "2026-09", "--currency", "native"}, summaryClock)
 
 	require.Equal(t, 0, exitCode)
 	assert.Equal(t, septemberTimeUnknownWarning, stderr.String())
@@ -477,26 +485,27 @@ func syncSummaryFindingsFixture(t *testing.T, home string) (string, string) {
 		txn := b.Transaction(v9fixture.TransactionRow{Account: chequingPK, Amount: amount, PostedDate: &day, Payee: b.Payee(v9fixture.PayeeRow{Name: payee})})
 		b.Entry(v9fixture.EntryRow{Parent: txn, Amount: amount})
 	}
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return fmt.Sprintf("duplicate:txn-%d+txn-%d", first, second), fmt.Sprintf("acct-%d", brokeragePK)
 }
 
 // summaryOf is quarry summary for January 2026, a month that has ended whatever the clock says.
-func summaryOf(t *testing.T) string {
+func summaryOf(t *testing.T, home string) string {
 	t.Helper()
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"summary", "--month", "2026-01"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"summary", "--month", "2026-01"})
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String()
 }
 
 func Test_run_summary_findings_count_a_classified_investment_account_and_an_ignored_id(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	duplicate, brokerage := syncSummaryFindingsFixture(t, home)
 
-	before := summaryOf(t)
+	before := summaryOf(t, home)
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [%q]\n[accounts]\nnon-registered = [%q]\n", duplicate, brokerage))
-	after := summaryOf(t)
-	statusCode, status, statusErr := runCapture(context.Background(), []string{"status"})
+	after := summaryOf(t, home)
+	statusCode, status, statusErr := runCaptureIn(context.Background(), home, []string{"status"})
 	require.Equal(t, 0, statusCode, statusErr.String())
 
 	assert.Contains(t, before, "\nFindings  5 open")
@@ -505,12 +514,14 @@ func Test_run_summary_findings_count_a_classified_investment_account_and_an_igno
 }
 
 func Test_run_summary_with_a_currency_warns_once_and_counts_every_finding_open_for_each_kind_of_bad_config(t *testing.T) {
+	t.Parallel()
 	for _, c := range statusConfigRefusals() {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			home := seedSummaryStore(t)
 			c.setup(t, home)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--currency", "CAD"}, summaryClock)
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--currency", "CAD"}, summaryClock)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, "quarry: warning: "+statusIgnoreWarningLead+c.problem+statusIgnoreWarningTail+"\n", stderr.String())
@@ -521,10 +532,10 @@ func Test_run_summary_with_a_currency_warns_once_and_counts_every_finding_open_f
 }
 
 // runSummaryJSON runs quarry summary --json with args at now and returns its decoded document, stdout and stderr.
-func runSummaryJSON(t *testing.T, now time.Time, args ...string) (summaryJSONDoc, string, string) {
+func runSummaryJSON(t *testing.T, home string, now time.Time, args ...string) (summaryJSONDoc, string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"summary", "--json"}, args...), now)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"summary", "--json"}, args...), now)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return decodeSummaryJSON(t, stdout.String()), stdout.String(), stderr.String()
@@ -549,10 +560,11 @@ func compactField(t *testing.T, stdout string, path ...string) string {
 func warningLine(warning string) string { return "quarry: warning: " + warning + "\n" }
 
 func Test_run_summary_json_writes_empty_arrays_and_nulls_for_the_first_month_of_data(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, firstMonthRows())
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock, "--month", "2026-09")
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock, "--month", "2026-09")
 
 	assert.Equal(t, []anomalyJSON{}, doc.Anomalies.Charges)
 	assert.Equal(t, []recurringSeriesJSON{}, doc.Recurring.Series)
@@ -571,20 +583,22 @@ func Test_run_summary_json_writes_empty_arrays_and_nulls_for_the_first_month_of_
 }
 
 func Test_run_summary_json_writes_null_dates_for_a_store_without_transactions(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, chargeRows([]store.Account{chequingAccount("acct-cad", 1)}))
 
-	doc, _, _ := runSummaryJSON(t, summaryClock)
+	doc, _, _ := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, summaryDatesJSON{}, doc.Dates)
 	assert.Equal(t, summaryChangesJSON{Types: []summaryChangeTypeJSON{}, Totals: []summaryMoneyJSON{}}, doc.NetWorth.Changes)
 }
 
 func Test_run_summary_json_lists_each_currency_of_a_native_summary_separately(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, summaryNativeRows())
 
-	doc, _, _ := runSummaryJSON(t, summaryClock, "--currency", "native")
+	doc, _, _ := runSummaryJSON(t, home, summaryClock, "--currency", "native")
 
 	assert.Equal(t, "native", doc.Currency)
 	assert.Equal(t, summaryChangesJSON{
@@ -601,13 +615,13 @@ func Test_run_summary_json_lists_each_currency_of_a_native_summary_separately(t 
 }
 
 func Test_run_summary_json_says_a_snapshot_taken_before_the_month_ended_does_not_cover_it(t *testing.T) {
-	home := newHome(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := summaryRows(true)
 	rows.ImportRuns[0].Snapshot.TakenAt = time.Date(2026, time.September, 28, 14, 2, 0, 0, time.FixedZone("EDT", -4*60*60))
 	replaceStore(t, home, rows)
 
-	doc, _, stderr := runSummaryJSON(t, summaryClockEDT())
+	doc, _, stderr := runSummaryJSON(t, home, summaryClockEDT())
 
 	assert.Equal(t, summarySnapshotJSON{ID: "20261001T130512Z", TakenAt: new("2026-09-28T18:02:00Z"), CoversMonth: new(false)}, doc.Snapshot)
 	require.NotEmpty(t, doc.Warnings)
@@ -615,11 +629,12 @@ func Test_run_summary_json_says_a_snapshot_taken_before_the_month_ended_does_not
 }
 
 func Test_run_summary_json_names_the_config_by_its_absolute_path_while_stderr_shows_it_with_a_tilde(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, summaryRows(true))
 	writeConfig(t, home, "[reporting]\ncurrency = \"EUR\"\n")
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock, "--currency", "CAD")
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock, "--currency", "CAD")
 
 	assert.Equal(t, "CAD", doc.Currency)
 	assert.Nil(t, doc.Findings.Ignored)
@@ -633,11 +648,12 @@ func Test_run_summary_json_names_the_config_by_its_absolute_path_while_stderr_sh
 }
 
 func Test_run_summary_json_names_a_config_warning_by_its_absolute_path_while_stderr_shows_it_with_a_tilde(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, summaryRows(true))
 	writeConfig(t, home, "colour = \"red\"\n")
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock)
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock)
 
 	require.NotEmpty(t, doc.Warnings)
 	assert.Equal(t, configPath(home)+": unknown key colour; quarry ignores it", doc.Warnings[0])
@@ -645,11 +661,11 @@ func Test_run_summary_json_names_a_config_warning_by_its_absolute_path_while_std
 }
 
 func Test_run_summary_json_carries_the_charges_quarry_anomalies_lists_for_the_month(t *testing.T) {
-	seedSummaryStore(t)
-	pinLocalZone(t)
-	_, summaryOut, _ := runSummaryJSON(t, summaryClock)
+	t.Parallel()
+	home := seedSummaryStore(t)
+	_, summaryOut, _ := runSummaryJSON(t, home, summaryClock)
 
-	exitCode, anomaliesOut, anomaliesErr := runSpendCaptureAt(context.Background(),
+	exitCode, anomaliesOut, anomaliesErr := runSpendCaptureAtIn(context.Background(), home,
 		[]string{"anomalies", "--json", "--since", "2026-09", "--until", "2026-09"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, anomaliesErr.String())
@@ -658,11 +674,11 @@ func Test_run_summary_json_carries_the_charges_quarry_anomalies_lists_for_the_mo
 }
 
 func Test_run_summary_json_carries_the_dates_quarry_networth_lists_for_the_two_month_ends(t *testing.T) {
-	seedSummaryStore(t)
-	pinLocalZone(t)
-	_, summaryOut, _ := runSummaryJSON(t, summaryClock)
+	t.Parallel()
+	home := seedSummaryStore(t)
+	_, summaryOut, _ := runSummaryJSON(t, home, summaryClock)
 
-	exitCode, netWorthOut, netWorthErr := runSpendCaptureAt(context.Background(),
+	exitCode, netWorthOut, netWorthErr := runSpendCaptureAtIn(context.Background(), home,
 		[]string{"networth", "--json", "--since", "2026-08", "--until", "2026-09"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, netWorthErr.String())
@@ -771,10 +787,10 @@ func decodeSummaryJSON(t *testing.T, stdout string) summaryJSONDoc {
 }
 
 func Test_run_summary_json_prints_the_ruled_document(t *testing.T) {
-	seedSummaryStore(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := seedSummaryStore(t)
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--json"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--json"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -816,6 +832,7 @@ const (
 )
 
 func Test_run_summary_refuses_a_month_it_cannot_summarize(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		month      string
@@ -833,9 +850,10 @@ func Test_run_summary_refuses_a_month_it_cannot_summarize(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", c.month}, summaryClock)
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", c.month}, summaryClock)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -845,15 +863,17 @@ func Test_run_summary_refuses_a_month_it_cannot_summarize(t *testing.T) {
 }
 
 func Test_run_summary_accepts_a_month_that_has_ended(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
-	exitCode, _, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--month", "2026-09"}, summaryClock)
+	exitCode, _, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--month", "2026-09"}, summaryClock)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Equal(t, "quarry: no store at "+abbreviated(t, storePathUnder(home), home)+" yet; run quarry sync to build it\n", stderr.String())
 }
 
 func Test_run_summary_checks_arguments_then_month_then_config_then_store(t *testing.T) {
+	t.Parallel()
 	const malformedConfig = "[snapshots\nkeep = 24\n"
 	cases := []struct {
 		name       string
@@ -878,10 +898,11 @@ func Test_run_summary_checks_arguments_then_month_then_config_then_store(t *test
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			writeConfig(t, home, c.config)
 
-			exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), c.args, summaryClock)
+			exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, c.args, summaryClock)
 
 			assert.Equal(t, c.wantExit, exitCode)
 			assert.Empty(t, stdout.String())
@@ -891,10 +912,11 @@ func Test_run_summary_checks_arguments_then_month_then_config_then_store(t *test
 }
 
 func Test_run_summary_reads_the_config_before_looking_for_a_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "[snapshots\nkeep = 24\n")
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClock)
 
 	require.Equal(t, 1, exitCode, stderr.String())
 	assert.Empty(t, stdout.String())
@@ -902,9 +924,10 @@ func Test_run_summary_reads_the_config_before_looking_for_a_store(t *testing.T) 
 }
 
 func Test_run_summary_with_a_currency_refuses_when_the_home_directory_is_unknown(t *testing.T) {
-	t.Setenv("HOME", "")
+	t.Parallel()
+	home := ""
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--currency", "USD"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--currency", "USD"}, summaryClock)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -912,10 +935,11 @@ func Test_run_summary_with_a_currency_refuses_when_the_home_directory_is_unknown
 }
 
 func Test_run_summary_with_a_currency_prints_only_the_missing_store_when_the_config_is_malformed(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeConfig(t, home, "[snapshots\nkeep = 24\n")
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary", "--currency", "USD"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary", "--currency", "USD"}, summaryClock)
 
 	assert.Equal(t, 1, exitCode)
 	assert.Empty(t, stdout.String())
@@ -923,6 +947,7 @@ func Test_run_summary_with_a_currency_prints_only_the_missing_store_when_the_con
 }
 
 func Test_run_summary_refuses_a_store_built_by_an_older_quarry(t *testing.T) {
+	t.Parallel()
 	assertRefusesAnOlderStore(t, "summary")
 }
 
@@ -944,13 +969,13 @@ func withSnapshotTaken(rows store.Rows, taken time.Time) store.Rows {
 }
 
 func Test_run_summary_warns_when_the_snapshot_was_taken_before_the_month_ended(t *testing.T) {
-	home := newHome(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := summaryRows(true)
 	rows.ImportRuns[0].Snapshot.TakenAt = time.Date(2026, time.September, 28, 14, 2, 0, 0, time.FixedZone("EDT", -4*60*60))
 	replaceStore(t, home, rows)
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClockEDT())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClockEDT())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Summary of September 2026 (2026-09-01 to 2026-09-30), amounts in CAD\n\n"+
@@ -961,13 +986,13 @@ func Test_run_summary_warns_when_the_snapshot_was_taken_before_the_month_ended(t
 }
 
 func Test_run_summary_warns_when_the_snapshot_records_no_time(t *testing.T) {
-	home := newHome(t)
-	pinLocalZone(t)
+	t.Parallel()
+	home := newTestHome(t)
 	rows := summaryRows(true)
 	rows.ImportRuns[0].Snapshot.TakenAt = time.Time{}
 	replaceStore(t, home, rows)
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClockEDT())
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClockEDT())
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), "Snapshot  20261001T130512Z, time taken not recorded in its manifest\n")
@@ -979,10 +1004,11 @@ const netWorthNoRatesLine = "the store has no exchange rates, so USD balances ar
 	"pass --currency native to list them, or run quarry sync to fetch rates"
 
 func Test_run_summary_warns_once_per_kind_when_the_store_has_no_exchange_rates(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, summaryNativeRows())
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"summary"}, summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"summary"}, summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Contains(t, stdout.String(), anomaliesTable("Unusually large charges 2026-09-01 to 2026-09-30 in all accounts, amounts in CAD", "4 charges checked",
@@ -1015,28 +1041,29 @@ func septemberTimeUnknownText() string {
 }
 
 // runSummaryText runs quarry summary with args at summaryClock and returns its stdout and stderr.
-func runSummaryText(t *testing.T, args ...string) (string, string) {
+func runSummaryText(t *testing.T, home string, args ...string) (string, string) {
 	t.Helper()
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), append([]string{"summary"}, args...), summaryClock)
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, append([]string{"summary"}, args...), summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stdout.String(), stderr.String()
 }
 
-// seedNativeSummaryStore stores summaryNativeRows, which holds no exchange rates, under a fresh HOME.
+// seedNativeSummaryStore stores summaryNativeRows, which holds no exchange rates, under a fresh home.
 func seedNativeSummaryStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStore(t, home, summaryNativeRows())
 	return home
 }
 
 // seedRatedNativeSummaryStore stores summaryNativeRows with a USD rate first dated October 2, after both month ends.
-func seedRatedNativeSummaryStore(t *testing.T) {
+func seedRatedNativeSummaryStore(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, summaryNativeRows(), usdRate(day(2026, time.October, 2), 1_350_000))
+	return home
 }
 
 // usdBalanceOnlyRows holds one USD deposit in January: a USD balance on both month ends, no charge, no series.
@@ -1049,9 +1076,10 @@ func usdBalanceOnlyRows() store.Rows {
 }
 
 func Test_run_summary_json_lists_the_missing_rate_warnings_after_the_snapshot_warning_and_leaves_the_cells_null(t *testing.T) {
-	seedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock)
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, []string{septemberTimeUnknownText(), noRatesLine, netWorthNoRatesLine}, doc.Warnings)
 	assert.Equal(t, []summaryChangeTypeJSON{
@@ -1063,19 +1091,21 @@ func Test_run_summary_json_lists_the_missing_rate_warnings_after_the_snapshot_wa
 }
 
 func Test_run_summary_prints_the_same_warnings_on_stderr_with_and_without_json(t *testing.T) {
-	seedNativeSummaryStore(t)
-	_, plain := runSummaryText(t)
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
+	_, plain := runSummaryText(t, home)
 
-	_, _, flagged := runSummaryJSON(t, summaryClock)
+	_, _, flagged := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, septemberTimeUnknownWarning+warningLine(noRatesLine)+warningLine(netWorthNoRatesLine), plain)
 	assert.Equal(t, plain, flagged)
 }
 
 func Test_run_summary_warns_about_each_kind_dated_before_the_first_rate(t *testing.T) {
-	seedRatedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedRatedNativeSummaryStore(t)
 
-	stdout, stderr := runSummaryText(t)
+	stdout, stderr := runSummaryText(t, home)
 
 	assert.Contains(t, stdout, netWorthHistoryLine("Change", "no rate", "-22.59", "no rate"))
 	assert.Equal(t, septemberTimeUnknownWarning+warningLine(chargeBeforeFirstRateLine)+warningLine(seriesBeforeFirstRateLine)+
@@ -1083,9 +1113,10 @@ func Test_run_summary_warns_about_each_kind_dated_before_the_first_rate(t *testi
 }
 
 func Test_run_summary_json_lists_each_kind_dated_before_the_first_rate_and_leaves_the_cells_null(t *testing.T) {
-	seedRatedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedRatedNativeSummaryStore(t)
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock)
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, []string{septemberTimeUnknownText(), chargeBeforeFirstRateLine, seriesBeforeFirstRateLine, monthEndsBeforeFirstRateLine}, doc.Warnings)
 	assert.Equal(t, []summaryMoneyJSON{{Currency: "CAD"}}, doc.NetWorth.Changes.Totals)
@@ -1093,10 +1124,11 @@ func Test_run_summary_json_lists_each_kind_dated_before_the_first_rate_and_leave
 }
 
 func Test_run_summary_warns_only_about_the_month_ends_when_no_charge_or_series_needs_a_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, usdBalanceOnlyRows(), usdRate(day(2026, time.October, 2), 1_350_000))
 
-	stdout, stderr := runSummaryText(t)
+	stdout, stderr := runSummaryText(t, home)
 
 	assert.Contains(t, stdout, "No unusually large charges.")
 	assert.Contains(t, stdout, "No new recurring charges.")
@@ -1105,10 +1137,11 @@ func Test_run_summary_warns_only_about_the_month_ends_when_no_charge_or_series_n
 }
 
 func Test_run_summary_json_lists_only_the_month_end_warning_when_no_charge_or_series_needs_a_rate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, usdBalanceOnlyRows(), usdRate(day(2026, time.October, 2), 1_350_000))
 
-	doc, _, _ := runSummaryJSON(t, summaryClock)
+	doc, _, _ := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, []string{septemberTimeUnknownText(), monthEndsBeforeFirstRateLine}, doc.Warnings)
 	assert.Equal(t, []summaryChangeTypeJSON{{Type: "chequing", Currency: "CAD"}}, doc.NetWorth.Changes.Types)
@@ -1116,19 +1149,21 @@ func Test_run_summary_json_lists_only_the_month_end_warning_when_no_charge_or_se
 }
 
 func Test_run_summary_prints_a_config_warning_before_the_snapshot_and_rate_warnings(t *testing.T) {
+	t.Parallel()
 	home := seedNativeSummaryStore(t)
 	writeConfig(t, home, "colour = \"red\"\n")
 
-	_, stderr := runSummaryText(t)
+	_, stderr := runSummaryText(t, home)
 
 	assert.Equal(t, warningLine(colourWarningTilde)+septemberTimeUnknownWarning+warningLine(noRatesLine)+warningLine(netWorthNoRatesLine), stderr)
 }
 
 func Test_run_summary_json_lists_a_config_warning_before_the_snapshot_and_rate_warnings(t *testing.T) {
+	t.Parallel()
 	home := seedNativeSummaryStore(t)
 	writeConfig(t, home, "colour = \"red\"\n")
 
-	doc, _, _ := runSummaryJSON(t, summaryClock)
+	doc, _, _ := runSummaryJSON(t, home, summaryClock)
 
 	assert.Equal(t, []string{
 		configPath(home) + ": unknown key colour; quarry ignores it", septemberTimeUnknownText(), noRatesLine, netWorthNoRatesLine,
@@ -1136,19 +1171,21 @@ func Test_run_summary_json_lists_a_config_warning_before_the_snapshot_and_rate_w
 }
 
 func Test_run_summary_prints_the_cannot_tell_warning_before_the_snapshot_and_rate_warnings(t *testing.T) {
+	t.Parallel()
 	home := seedNativeSummaryStore(t)
 	writeConfig(t, home, "[reporting]\ncurrency = \"EUR\"\n")
 
-	_, stderr := runSummaryText(t, "--currency", "CAD")
+	_, stderr := runSummaryText(t, home, "--currency", "CAD")
 
 	assert.Equal(t, warningLine(unreadableConfigW2)+septemberTimeUnknownWarning+warningLine(noRatesLine)+warningLine(netWorthNoRatesLine), stderr)
 }
 
 func Test_run_summary_json_lists_the_cannot_tell_warning_before_the_snapshot_and_rate_warnings(t *testing.T) {
+	t.Parallel()
 	home := seedNativeSummaryStore(t)
 	writeConfig(t, home, "[reporting]\ncurrency = \"EUR\"\n")
 
-	doc, _, _ := runSummaryJSON(t, summaryClock, "--currency", "CAD")
+	doc, _, _ := runSummaryJSON(t, home, summaryClock, "--currency", "CAD")
 
 	require.Len(t, doc.Warnings, 4)
 	assert.Equal(t, "cannot tell which findings you ignored or how you classified your accounts: "+configPath(home)+
@@ -1158,47 +1195,51 @@ func Test_run_summary_json_lists_the_cannot_tell_warning_before_the_snapshot_and
 }
 
 func Test_run_summary_native_prints_no_rate_warning(t *testing.T) {
-	seedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
 
-	_, stderr := runSummaryText(t, "--currency", "native")
+	_, stderr := runSummaryText(t, home, "--currency", "native")
 
 	assert.Equal(t, septemberTimeUnknownWarning, stderr)
 }
 
 func Test_run_summary_json_native_lists_no_rate_warning(t *testing.T) {
-	seedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
 
-	doc, _, _ := runSummaryJSON(t, summaryClock, "--currency", "native")
+	doc, _, _ := runSummaryJSON(t, home, summaryClock, "--currency", "native")
 
 	assert.Equal(t, []string{septemberTimeUnknownText()}, doc.Warnings)
 }
 
 // siblingStderr is the stderr of quarry args at summaryClock.
-func siblingStderr(t *testing.T, args ...string) string {
+func siblingStderr(t *testing.T, home string, args ...string) string {
 	t.Helper()
 
-	exitCode, _, stderr := runSpendCaptureAt(context.Background(), args, summaryClock)
+	exitCode, _, stderr := runSpendCaptureAtIn(context.Background(), home, args, summaryClock)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	return stderr.String()
 }
 
 func Test_run_summary_in_usd_prints_the_lines_anomalies_and_networth_print_for_the_same_store(t *testing.T) {
-	seedNativeSummaryStore(t)
-	anomalies := siblingStderr(t, "anomalies", "--since", "2026-09", "--until", "2026-09", "--currency", "USD")
-	netWorth := siblingStderr(t, "networth", "--since", "2026-08", "--until", "2026-09", "--currency", "USD")
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
+	anomalies := siblingStderr(t, home, "anomalies", "--since", "2026-09", "--until", "2026-09", "--currency", "USD")
+	netWorth := siblingStderr(t, home, "networth", "--since", "2026-08", "--until", "2026-09", "--currency", "USD")
 	require.Contains(t, anomalies, "listed in each account's own currency")
 	require.Contains(t, netWorth, "CAD balances are not converted to USD")
 
-	_, stderr := runSummaryText(t, "--currency", "USD")
+	_, stderr := runSummaryText(t, home, "--currency", "USD")
 
 	assert.Equal(t, septemberTimeUnknownWarning+anomalies+netWorth, stderr)
 }
 
 func Test_run_summary_json_in_usd_lists_the_lines_stderr_prints(t *testing.T) {
-	seedNativeSummaryStore(t)
+	t.Parallel()
+	home := seedNativeSummaryStore(t)
 
-	doc, _, stderr := runSummaryJSON(t, summaryClock, "--currency", "USD")
+	doc, _, stderr := runSummaryJSON(t, home, summaryClock, "--currency", "USD")
 
 	assert.Equal(t, "USD", doc.Currency)
 	require.Len(t, doc.Warnings, 3)

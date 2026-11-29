@@ -78,7 +78,8 @@ func uncategorizedPayeeBundle(categorized bool, amount string) (*v9fixture.Build
 }
 
 func Test_run_sync_records_findings_and_prints_the_findings_line(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -109,7 +110,8 @@ func Test_run_sync_records_findings_and_prints_the_findings_line(t *testing.T) {
 }
 
 func Test_run_sync_records_a_one_sided_transfer_with_its_from_split_as_the_item(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -142,7 +144,8 @@ type cashFlowTotals struct {
 
 // Distinct magnitudes (1, 20, 300, 4000) make each total name the splits it sums.
 func Test_run_sync_uncategorized_findings_hold_what_cashflow_counts(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
@@ -182,7 +185,7 @@ func Test_run_sync_uncategorized_findings_hold_what_cashflow_counts(t *testing.T
 		UNION ALL
 		SELECT 'spent', CAST(-sum(s.amount) FILTER (WHERE s.amount < 0) AS VARCHAR)
 		FROM finding_items i JOIN splits s ON s.id = i.split_id JOIN findings f ON f.id = i.finding_id WHERE f.type = 'uncategorized'`)
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"cashflow", "--json", "--by", "year", "--since", "2026", "--until", "2099"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"cashflow", "--json", "--by", "year", "--since", "2026", "--until", "2099"})
 	require.Equal(t, 0, exitCode, stderr.String())
 	var flow cashFlowTotals
 	require.NoError(t, json.Unmarshal(stdout.Bytes(), &flow))
@@ -193,7 +196,8 @@ func Test_run_sync_uncategorized_findings_hold_what_cashflow_counts(t *testing.T
 }
 
 func Test_run_sync_marks_a_finding_no_longer_found_fixed_at_the_build_time(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, amazonPK := uncategorizedPayeeBundle(false, "-10.00")
 	second, _ := uncategorizedPayeeBundle(true, "-10.00")
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
@@ -208,7 +212,8 @@ func Test_run_sync_marks_a_finding_no_longer_found_fixed_at_the_build_time(t *te
 }
 
 func Test_run_sync_reopens_a_fixed_finding_with_its_first_found_at_and_not_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, amazonPK := uncategorizedPayeeBundle(false, "-10.00")
 	fixed, _ := uncategorizedPayeeBundle(true, "-10.00")
 	reopened, _ := uncategorizedPayeeBundle(false, "-12.00")
@@ -225,7 +230,8 @@ func Test_run_sync_reopens_a_fixed_finding_with_its_first_found_at_and_not_new(t
 }
 
 func Test_run_sync_prints_a_finding_first_seen_since_the_last_sync_as_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, _ := twoPayeeBundle(false, true)
 	second, _ := twoPayeeBundle(false, false)
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
@@ -236,13 +242,14 @@ func Test_run_sync_prints_a_finding_first_seen_since_the_last_sync_as_new(t *tes
 }
 
 func Test_run_sync_json_counts_a_finding_fixed_since_the_last_sync(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, _ := uncategorizedPayeeBundle(false, "-10.00")
 	second, _ := uncategorizedPayeeBundle(true, "-10.00")
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
 	bundle := second.WriteBundle(t, filepath.Join(home, "DocumentsB"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.JSONEq(t, `{"open":0,"ignored":0,"fixed":1,"new":0,"newly_fixed":1}`, syncFindingsCounts(t, stdout.String()))
@@ -281,7 +288,8 @@ func twoPayeeBundleKeys(xCategorized, yCategorized bool) (*v9fixture.Builder, in
 }
 
 func Test_run_sync_from_an_older_snapshot_reopens_and_fixes_findings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, xPK := twoPayeeBundle(false, true)
 	second, _ := twoPayeeBundle(true, false)
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
@@ -290,7 +298,7 @@ func Test_run_sync_from_an_older_snapshot_reopens_and_fixes_findings(t *testing.
 	firstFoundAt := importRunQuery(t, home, "SELECT id, CAST(first_found_at AS VARCHAR) FROM findings")[xID]
 	syncFindingsBundleIn(t, home, "DocumentsB", second)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", firstID})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", firstID})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Findings  1 open, 1 fixed since the last sync; run quarry findings to list them", findingsLine(t, stdout.String()))
@@ -309,7 +317,8 @@ func syncIgnoringTheNewFinding(t *testing.T, home string, extra ...string) (int,
 }
 
 func Test_run_sync_counts_an_ignored_finding_as_ignored_not_open_or_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, stdout, stderr := syncIgnoringTheNewFinding(t, home)
 
@@ -318,7 +327,8 @@ func Test_run_sync_counts_an_ignored_finding_as_ignored_not_open_or_new(t *testi
 }
 
 func Test_run_sync_json_counts_an_ignored_finding_as_ignored_not_open_or_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 
 	exitCode, stdout, stderr := syncIgnoringTheNewFinding(t, home, "--json")
 
@@ -327,7 +337,8 @@ func Test_run_sync_json_counts_an_ignored_finding_as_ignored_not_open_or_new(t *
 }
 
 func Test_run_sync_counts_a_new_open_finding_beside_an_ignored_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, xPK, _ := twoPayeeBundleKeys(false, true)
 	second, _, _ := twoPayeeBundleKeys(false, false)
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
@@ -340,20 +351,22 @@ func Test_run_sync_counts_a_new_open_finding_beside_an_ignored_one(t *testing.T)
 }
 
 func Test_run_sync_from_counts_an_ignored_finding_as_ignored_not_open(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, xPK, _ := twoPayeeBundleKeys(false, true)
 	syncFindingsBundleIn(t, home, "DocumentsA", first)
 	firstID := soleSnapshotIDUnder(t, home)
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [\"uncategorized:payee-%d\"]\n", xPK))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", firstID})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", firstID})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Findings  none open, 1 ignored", findingsLine(t, stdout.String()))
 }
 
 func Test_run_sync_says_nothing_about_an_ignored_id_that_is_not_a_finding(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, _, _ := twoPayeeBundleKeys(false, true)
 	writeConfig(t, home, "[findings]\nignore = [\"uncategorized:payee-999\"]\n")
 
@@ -371,7 +384,8 @@ func Test_run_sync_says_nothing_about_an_ignored_id_that_is_not_a_finding(t *tes
 const unclassifiedOpenLine = "Findings  1 open; run quarry findings to list them"
 
 func Test_run_sync_counts_an_unclassified_account_open_and_never_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	first, _ := unclassifiedAccountBundle()
 	second, _ := unclassifiedAccountBundle()
 
@@ -383,7 +397,8 @@ func Test_run_sync_counts_an_unclassified_account_open_and_never_new(t *testing.
 }
 
 func Test_run_sync_leaves_an_account_the_config_classifies_out_of_the_findings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b, id := unclassifiedAccountBundle()
 	writeConfig(t, home, fmt.Sprintf("[accounts]\nregistered = [%q]\n", id))
 
@@ -393,7 +408,8 @@ func Test_run_sync_leaves_an_account_the_config_classifies_out_of_the_findings(t
 }
 
 func Test_run_sync_counts_an_ignored_unclassified_account_as_ignored(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b, id := unclassifiedAccountBundle()
 	writeConfig(t, home, fmt.Sprintf("[findings]\nignore = [\"unclassified-account:%s\"]\n", id))
 
@@ -403,7 +419,8 @@ func Test_run_sync_counts_an_ignored_unclassified_account_as_ignored(t *testing.
 }
 
 func Test_run_sync_json_counts_an_unclassified_account_open_and_not_new(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b, _ := unclassifiedAccountBundle()
 
 	exitCode, stdout, stderr := syncNewBundle(t, home, "Documents", b, "--json")
@@ -413,12 +430,13 @@ func Test_run_sync_json_counts_an_unclassified_account_open_and_not_new(t *testi
 }
 
 func Test_run_sync_from_counts_an_unclassified_account_open(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b, _ := unclassifiedAccountBundle()
 	syncFindingsBundleIn(t, home, "Documents", b)
 	id := soleSnapshotIDUnder(t, home)
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--from", id})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--from", id})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, unclassifiedOpenLine, findingsLine(t, stdout.String()))
@@ -435,7 +453,8 @@ func categorizedTxn(b *v9fixture.Builder, account, category int64, day time.Time
 }
 
 func Test_run_sync_records_two_same_amount_transactions_within_three_days_as_a_duplicate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	foodPK := b.Category(v9fixture.TagRow{Name: "Food", Type: new(int64(1))})
@@ -453,7 +472,8 @@ func Test_run_sync_records_two_same_amount_transactions_within_three_days_as_a_d
 
 // The reconciled/uncleared pair is the control: one reconciled side is still flagged.
 func Test_run_sync_does_not_flag_two_reconciled_look_alikes_as_a_duplicate(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	foodPK := b.Category(v9fixture.TagRow{Name: "Food", Type: new(int64(1))})
@@ -473,7 +493,8 @@ func Test_run_sync_does_not_flag_two_reconciled_look_alikes_as_a_duplicate(t *te
 
 // Shell is the control: it moves from Auto to Auto:Fuel once and stays there.
 func Test_run_sync_records_costco_as_mixed_categories_and_not_shell(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	costcoPK := b.Payee(v9fixture.PayeeRow{Name: "Costco"})
@@ -512,7 +533,8 @@ func Test_run_sync_records_costco_as_mixed_categories_and_not_shell(t *testing.T
 
 // "Tim Hortons Cafe" is the control: its key (tim-hortons-cafe) differs.
 func Test_run_sync_records_tim_hortons_variants_and_not_unrelated_payees(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	numberedPK := b.Payee(v9fixture.PayeeRow{Name: "TIM HORTONS #1234"})
@@ -548,7 +570,8 @@ func Test_run_sync_records_tim_hortons_variants_and_not_unrelated_payees(t *test
 // "Auto" is the control: its key differs. The income "Grocery" shares the
 // expense key but is a different kind, so it joins no group.
 func Test_run_sync_records_similar_expense_categories_and_not_the_income_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	groceriesPK := b.Category(v9fixture.TagRow{Name: "Groceries", Type: new(int64(1))})
@@ -570,7 +593,8 @@ func Test_run_sync_records_similar_expense_categories_and_not_the_income_one(t *
 
 // The CAD/USD pair is the control: same magnitude, opposite signs, within the window, but different currencies.
 func Test_run_sync_records_opposite_amounts_in_two_cad_accounts_as_an_unlinked_transfer_and_not_the_cad_usd_pair(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	chequingPK := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
 	visaPK := b.Account(v9fixture.AccountRow{Name: "Visa", Type: "CREDITCARD", Currency: "CAD", Active: true})
@@ -593,7 +617,8 @@ func Test_run_sync_records_opposite_amounts_in_two_cad_accounts_as_an_unlinked_t
 // "Brokerage Fees" is used only by an investment entry and "Charity" only by a
 // budget line, neither of which the importer stores as a split.
 func Test_run_sync_records_unused_categories_but_not_one_an_investment_or_budget_uses(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	brokeragePK := b.Account(v9fixture.AccountRow{Name: "Brokerage", Type: "BROKERAGENORMAL", Currency: "CAD", Active: true})
 	parkingPK := b.Category(v9fixture.TagRow{Name: "Parking", Type: new(int64(1))})
@@ -623,17 +648,18 @@ func Test_run_sync_records_unused_categories_but_not_one_an_investment_or_budget
 		WHERE fi.finding_id = 'unused-category:cat-%d'`, vacationPK)))
 }
 
-// syncedStore syncs the bundle build describes under a fresh HOME and opens the store read-only.
+// syncedStore syncs the bundle build describes under a fresh home and opens the store read-only.
 func syncedStore(t *testing.T, build func(b *v9fixture.Builder)) *duckdb.DB {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	b := v9fixture.NewBuilder()
 	build(b)
-	syncBundle(t, b.WriteBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, b.WriteBundle(t, filepath.Join(home, "Documents")))
 	return openStoreReadOnly(t, home)
 }
 
 func Test_run_sync_records_which_transactions_are_excluded_from_reports(t *testing.T) {
+	t.Parallel()
 	day := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	var excludedPK, includedPK int64
 	db := syncedStore(t, func(b *v9fixture.Builder) {
@@ -653,6 +679,7 @@ func Test_run_sync_records_which_transactions_are_excluded_from_reports(t *testi
 }
 
 func Test_run_sync_records_which_accounts_are_used_in_reports(t *testing.T) {
+	t.Parallel()
 	var offPK, onPK, unsetPK int64
 	db := syncedStore(t, func(b *v9fixture.Builder) {
 		offPK = b.Account(v9fixture.AccountRow{Name: "Off", Type: "CHECKING", Currency: "CAD", Active: true, UsedInReports: new(int64(0))})
@@ -670,6 +697,7 @@ func Test_run_sync_records_which_accounts_are_used_in_reports(t *testing.T) {
 }
 
 func Test_run_sync_dates_each_transaction_by_its_register_date(t *testing.T) {
+	t.Parallel()
 	entered := time.Date(2026, 6, 1, 0, 0, 0, 0, time.UTC)
 	posted := time.Date(2026, 5, 31, 0, 0, 0, 0, time.UTC)
 	var bothPK, enteredOnlyPK int64
@@ -695,6 +723,7 @@ func Test_run_sync_dates_each_transaction_by_its_register_date(t *testing.T) {
 }
 
 func Test_run_sync_stores_uncategorized_splits_with_no_category(t *testing.T) {
+	t.Parallel()
 	day := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	var uncategorizedSplitPK int64
 	db := syncedStore(t, func(b *v9fixture.Builder) {
@@ -729,13 +758,14 @@ VALUES (7, '2026-06-01 10:00:00', '2026-06-01 10:00:02', '/snapshots/version-fiv
 	3, 2, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);`
 
 func Test_run_sync_twice_over_a_version_5_store_carries_import_history_forward(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStoreFixture(t, home, versionFiveStoreDDL)
 	bundle := writeNamedAccountBundle(t, filepath.Join(home, "Documents"), "Chequing")
 	var firstOut, firstErr, secondOut, secondErr bytes.Buffer
 
-	first := run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &firstOut, &firstErr)
-	second := run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &secondOut, &secondErr)
+	first := runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &firstOut, &firstErr)
+	second := runIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir}, &secondOut, &secondErr)
 
 	assert.Equal(t, 0, first, firstErr.String())
 	assert.Equal(t, 0, second, secondErr.String())
@@ -763,8 +793,10 @@ func (r *recordingTransport) RoundTrip(req *http.Request) (*http.Response, error
 }
 
 // Swaps http.DefaultTransport, which the shipped wiring's Valet client uses: no t.Parallel.
+// Runs the process wiring, which reads $HOME, and swaps http.DefaultTransport: no t.Parallel.
 func Test_the_shipped_sync_fetches_exchange_rates_from_the_valet_series(t *testing.T) {
-	home := newHome(t)
+	home := newTestHome(t)
+	t.Setenv("HOME", home)
 	transport := &recordingTransport{}
 	saved := http.DefaultTransport
 	http.DefaultTransport = transport

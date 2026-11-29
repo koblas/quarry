@@ -129,24 +129,24 @@ func (p recipeParams) sql(name string) string {
 }
 
 // runRecipe runs the shipped recipe file with its params row replaced by p.
-func runRecipe(t *testing.T, file string, p recipeParams) document.SQL {
+func runRecipe(t *testing.T, home string, file string, p recipeParams) document.SQL {
 	t.Helper()
 	sql, err := spliceParams(repoFile(t, recipeDir+file), recipeNamed(t, file).paramNames, p)
 	require.NoError(t, err, file)
-	return runSQLText(t, sql)
+	return runSQLText(t, home, sql)
 }
 
 // runShippedRecipe runs the recipe file exactly as shipped.
-func runShippedRecipe(t *testing.T, file string) document.SQL {
+func runShippedRecipe(t *testing.T, home string, file string) document.SQL {
 	t.Helper()
-	return runSQLText(t, repoFile(t, recipeDir+file))
+	return runSQLText(t, home, repoFile(t, recipeDir+file))
 }
 
 // runSQLText runs `quarry sql --json -` with sql on stdin and decodes its document.
-func runSQLText(t *testing.T, sql string) document.SQL {
+func runSQLText(t *testing.T, home string, sql string) document.SQL {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	env := spendEnv(&stdout, &stderr)
+	env := spendEnvIn(home, &stdout, &stderr)
 	env.Stdin = strings.NewReader(sql)
 
 	exitCode := runWith(context.Background(), []string{"sql", "--json", "-"}, env)
@@ -212,18 +212,21 @@ func rowsOfYear(rows [][]any, year string) [][]any {
 }
 
 func Test_spending_trend_recipe_agrees_with_quarry_spend(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	skillEvalStore(t, home)
 
 	t.Run("no_filter_year", func(t *testing.T) {
-		recipe := runRecipe(t, spendingTrendFile, recipeParams{grain: "year", since: "2022-01-01", until: "2026-12-31", currency: "CAD"})
+		t.Parallel()
+		recipe := runRecipe(t, home, spendingTrendFile, recipeParams{grain: "year", since: "2022-01-01", until: "2026-12-31", currency: "CAD"})
 		wantCurrencies := map[string][]string{
 			"2022": {"CAD"}, "2023": {"CAD"}, "2024": {"CAD"}, "2025": {"CAD", "USD"}, "2026": {"CAD", "USD"},
 		}
 
 		for year, currencies := range wantCurrencies {
 			t.Run(year, func(t *testing.T) {
-				command, _ := runSpendJSON(t, "--since", year, "--until", year)
+				t.Parallel()
+				command, _ := runSpendJSON(t, home, "--since", year, "--until", year)
 
 				require.Equal(t, "CAD", command.Currency)
 				commandTotals := spendTotalsByCurrency(t, command.Totals)
@@ -234,9 +237,10 @@ func Test_spending_trend_recipe_agrees_with_quarry_spend(t *testing.T) {
 	})
 
 	t.Run("category_food", func(t *testing.T) {
-		recipe := runRecipe(t, spendingTrendFile, recipeParams{category: "food", grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
+		t.Parallel()
+		recipe := runRecipe(t, home, spendingTrendFile, recipeParams{category: "food", grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
 
-		command, _ := runSpendJSON(t, "--by", "category", "--since", "2026", "--until", "2026")
+		command, _ := runSpendJSON(t, home, "--by", "category", "--since", "2026", "--until", "2026")
 
 		require.Equal(t, "CAD", command.Currency)
 		want := subtreeTotals(t, command.Rows, "Food", "Food:Groceries", "Food:Groceries:Organic")
@@ -246,7 +250,8 @@ func Test_spending_trend_recipe_agrees_with_quarry_spend(t *testing.T) {
 	})
 
 	t.Run("shipped_values", func(t *testing.T) {
-		recipe := runShippedRecipe(t, spendingTrendFile)
+		t.Parallel()
+		recipe := runShippedRecipe(t, home, spendingTrendFile)
 
 		assert.Equal(t, [][]any{
 			{"2022-01-01", "CAD", "22.50"},
@@ -260,18 +265,20 @@ func Test_spending_trend_recipe_agrees_with_quarry_spend(t *testing.T) {
 	})
 
 	t.Run("pre_rate_split_on_native_row", func(t *testing.T) {
-		recipe := runRecipe(t, spendingTrendFile, recipeParams{payee: "Spotify", grain: "month", since: "2026-02-01", until: "2026-03-31", currency: "CAD"})
+		t.Parallel()
+		recipe := runRecipe(t, home, spendingTrendFile, recipeParams{payee: "Spotify", grain: "month", since: "2026-02-01", until: "2026-03-31", currency: "CAD"})
 
 		assert.Equal(t, [][]any{{"2026-02-01", "USD", "10.99"}, {"2026-03-01", "CAD", "14.29"}}, recipe.Rows)
 	})
 }
 
 func Test_income_by_category_recipe_agrees_with_quarry_cashflow(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	skillEvalStore(t, home)
 
-	recipe := runRecipe(t, incomeByCatFile, recipeParams{since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
-	command, _ := runCashFlowJSON(t, "--by", "year", "--since", "2026", "--until", "2026")
+	recipe := runRecipe(t, home, incomeByCatFile, recipeParams{since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
+	command, _ := runCashFlowJSON(t, home, "--by", "year", "--since", "2026", "--until", "2026")
 
 	require.Equal(t, "CAD", command.Currency)
 	wantIncome := map[string]int64{}
@@ -286,6 +293,7 @@ func Test_income_by_category_recipe_agrees_with_quarry_cashflow(t *testing.T) {
 }
 
 func Test_recipe_params_line_is_found_once_and_keeps_its_names(t *testing.T) {
+	t.Parallel()
 	names := recipeNamed(t, incomeByCatFile).paramNames
 	line := recipeParamsPrefix + "DATE '2020-01-01' AS since, current_date AS until, 'CAD' AS currency)"
 	params := recipeParams{since: "2026-01-01", until: "2026-12-31", currency: "CAD"}
@@ -301,6 +309,7 @@ func Test_recipe_params_line_is_found_once_and_keeps_its_names(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got, err := spliceParams(c.sql, names, params)
 
 			if c.err != nil {
@@ -313,16 +322,18 @@ func Test_recipe_params_line_is_found_once_and_keeps_its_names(t *testing.T) {
 	}
 }
 
-// recipeScenario sets HOME to a fresh skillEvalStore.
-func recipeScenario(t *testing.T) {
+// recipeScenario builds a skillEvalStore under a fresh home, which it returns.
+func recipeScenario(t *testing.T) string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	skillEvalStore(t, home)
+	return home
 }
 
 func Test_spending_trend_category_matches_the_subtree_ignoring_case(t *testing.T) {
-	recipeScenario(t)
-	command, _ := runSpendJSON(t, "--by", "category", "--since", "2026", "--until", "2026")
+	t.Parallel()
+	home := recipeScenario(t)
+	command, _ := runSpendJSON(t, home, "--by", "category", "--since", "2026", "--until", "2026")
 	require.Equal(t, "CAD", command.Currency)
 	require.Contains(t, categoryNames(command.Rows), "Foodies")
 	cases := []struct {
@@ -336,7 +347,8 @@ func Test_spending_trend_category_matches_the_subtree_ignoring_case(t *testing.T
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			recipe := runRecipe(t, spendingTrendFile, recipeParams{category: c.category, grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
+			t.Parallel()
+			recipe := runRecipe(t, home, spendingTrendFile, recipeParams{category: c.category, grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
 
 			want := subtreeTotals(t, command.Rows, c.subtree...)
 			assert.NotEmpty(t, want)
@@ -346,9 +358,9 @@ func Test_spending_trend_category_matches_the_subtree_ignoring_case(t *testing.T
 }
 
 // spendByMonth is the 2026 rows of spend --by month that spent anything, as cents keyed "YYYY-MM|currency".
-func spendByMonth(t *testing.T) map[string]int64 {
+func spendByMonth(t *testing.T, home string) map[string]int64 {
 	t.Helper()
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--json", "--by", "month", "--since", "2026", "--until", "2026"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--json", "--by", "month", "--since", "2026", "--until", "2026"})
 	require.Equal(t, 0, exitCode, stderr.String())
 	var doc struct {
 		Rows []struct {
@@ -368,25 +380,27 @@ func spendByMonth(t *testing.T) map[string]int64 {
 }
 
 func Test_spending_trend_grain_month_matches_spend_by_month(t *testing.T) {
-	recipeScenario(t)
+	t.Parallel()
+	home := recipeScenario(t)
 
-	recipe := runRecipe(t, spendingTrendFile, recipeParams{grain: "month", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
+	recipe := runRecipe(t, home, spendingTrendFile, recipeParams{grain: "month", since: "2026-01-01", until: "2026-12-31", currency: "CAD"})
 
 	got := map[string]int64{}
 	for _, row := range recipe.Rows {
 		got[fmt.Sprint(row[0])[:7]+"|"+fmt.Sprint(row[1])] += centsOf(t, fmt.Sprint(row[2]))
 	}
-	want := spendByMonth(t)
+	want := spendByMonth(t, home)
 	assert.Contains(t, want, "2026-02|USD")
 	assert.Contains(t, want, "2026-03|CAD")
 	assert.Equal(t, want, got)
 }
 
 func Test_spending_trend_currency_usd_matches_spend_currency_usd(t *testing.T) {
-	recipeScenario(t)
-	command, _ := runSpendJSON(t, "--currency", "USD", "--since", "2026", "--until", "2026")
+	t.Parallel()
+	home := recipeScenario(t)
+	command, _ := runSpendJSON(t, home, "--currency", "USD", "--since", "2026", "--until", "2026")
 
-	recipe := runRecipe(t, spendingTrendFile, recipeParams{grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "USD"})
+	recipe := runRecipe(t, home, spendingTrendFile, recipeParams{grain: "year", since: "2026-01-01", until: "2026-12-31", currency: "USD"})
 
 	require.Equal(t, "USD", command.Currency)
 	want := spendTotalsByCurrency(t, command.Totals)
@@ -395,8 +409,9 @@ func Test_spending_trend_currency_usd_matches_spend_currency_usd(t *testing.T) {
 }
 
 func Test_spending_trend_leaves_out_the_transfer(t *testing.T) {
-	recipeScenario(t)
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"search", "Savings Sweep", "--json"})
+	t.Parallel()
+	home := recipeScenario(t)
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"search", "Savings Sweep", "--json"})
 	require.Equal(t, 0, exitCode, stderr.String())
 	found := decodeSearchJSON(t, stdout.String()).Transactions
 	require.Len(t, found, 2)
@@ -404,16 +419,17 @@ func Test_spending_trend_leaves_out_the_transfer(t *testing.T) {
 		require.True(t, txn.Transfer, txn.TransactionID)
 	}
 
-	recipe := runRecipe(t, spendingTrendFile, recipeParams{payee: "Savings Sweep", grain: "year", since: "2022-01-01", until: "2026-12-31", currency: "CAD"})
+	recipe := runRecipe(t, home, spendingTrendFile, recipeParams{payee: "Savings Sweep", grain: "year", since: "2022-01-01", until: "2026-12-31", currency: "CAD"})
 
 	assert.Empty(t, recipe.Rows)
 }
 
 func Test_income_by_category_currency_usd_matches_cashflow_currency_usd(t *testing.T) {
-	recipeScenario(t)
-	command, _ := runCashFlowJSON(t, "--currency", "USD", "--by", "year", "--since", "2026", "--until", "2026")
+	t.Parallel()
+	home := recipeScenario(t)
+	command, _ := runCashFlowJSON(t, home, "--currency", "USD", "--by", "year", "--since", "2026", "--until", "2026")
 
-	recipe := runRecipe(t, incomeByCatFile, recipeParams{since: "2026-01-01", until: "2026-12-31", currency: "USD"})
+	recipe := runRecipe(t, home, incomeByCatFile, recipeParams{since: "2026-01-01", until: "2026-12-31", currency: "USD"})
 
 	require.Equal(t, "USD", command.Currency)
 	want := map[string]int64{}
@@ -490,10 +506,10 @@ func openingProblems(sql string) []string {
 	return problems
 }
 
-// storeRelations is the names of the tables and views of the store under a fresh HOME.
+// storeRelations is the names of the tables and views of the store under a fresh home.
 func storeRelations(t *testing.T) []string {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	skillEvalStore(t, home)
 	schema, err := duckstore.New(storeDirUnder(home)).Schema(t.Context())
 	require.NoError(t, err)
@@ -505,34 +521,42 @@ func storeRelations(t *testing.T) []string {
 }
 
 func Test_recipes_read_only_their_view(t *testing.T) {
+	t.Parallel()
 	relations := storeRelations(t)
 
 	for _, r := range recipes {
 		t.Run(r.file, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, []string{r.view}, relationsNamed(repoFile(t, recipeDir+r.file), relations))
 		})
 	}
 }
 
 func Test_recipes_name_no_quicken_table_like_or_clock(t *testing.T) {
+	t.Parallel()
 	for _, r := range recipes {
 		t.Run(r.file, func(t *testing.T) {
+			t.Parallel()
 			assert.Empty(t, forbiddenNames(repoFile(t, recipeDir+r.file)))
 		})
 	}
 }
 
 func Test_recipes_open_with_a_question_and_the_params_row(t *testing.T) {
+	t.Parallel()
 	for _, r := range recipes {
 		t.Run(r.file, func(t *testing.T) {
+			t.Parallel()
 			assert.Empty(t, openingProblems(repoFile(t, recipeDir+r.file)))
 		})
 	}
 }
 
 func Test_recipes_ship_the_ruled_params_line(t *testing.T) {
+	t.Parallel()
 	for _, r := range recipes {
 		t.Run(r.file, func(t *testing.T) {
+			t.Parallel()
 			lines := strings.SplitN(repoFile(t, recipeDir+r.file), "\n", 3)
 
 			require.Greater(t, len(lines), 1)
@@ -542,14 +566,17 @@ func Test_recipes_ship_the_ruled_params_line(t *testing.T) {
 }
 
 func Test_recipes_put_values_only_in_the_params_row(t *testing.T) {
+	t.Parallel()
 	for _, r := range recipes {
 		t.Run(r.file, func(t *testing.T) {
+			t.Parallel()
 			assert.Subset(t, r.literals, quotedOffParamsRow(repoFile(t, recipeDir+r.file)))
 		})
 	}
 }
 
 func Test_recipe_registry_lists_every_sql_file_on_disk(t *testing.T) {
+	t.Parallel()
 	entries, err := os.ReadDir(repoRoot + recipeDir)
 	require.NoError(t, err)
 	var onDisk []string
@@ -568,6 +595,7 @@ func Test_recipe_registry_lists_every_sql_file_on_disk(t *testing.T) {
 }
 
 func Test_recipe_scanners_flag_crafted_text(t *testing.T) {
+	t.Parallel()
 	relations := storeRelations(t)
 	cases := []struct {
 		name string
@@ -596,6 +624,7 @@ func Test_recipe_scanners_flag_crafted_text(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Equal(t, c.want, c.scan(c.text))
 		})
 	}
@@ -688,7 +717,8 @@ func skillTransferPair() []chargeTxn {
 }
 
 func Test_recipe_rows_follow_their_params(t *testing.T) {
-	recipeScenario(t)
+	t.Parallel()
+	home := recipeScenario(t)
 	hardware := [][]any{{"2025-01-01", "CAD", "200.00"}, {"2026-01-01", "CAD", "250.00"}}
 	incomeAllCurrencies := [][]any{
 		{"(uncategorized)", "CAD", "128.00"}, {"Income:Salary", "CAD", "10000.00"}, {"Income:Salary", "USD", "1100.00"},
@@ -741,7 +771,8 @@ func Test_recipe_rows_follow_their_params(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			recipe := runRecipe(t, c.file, c.params)
+			t.Parallel()
+			recipe := runRecipe(t, home, c.file, c.params)
 
 			assert.Equal(t, c.want, recipe.Rows)
 		})
@@ -749,7 +780,8 @@ func Test_recipe_rows_follow_their_params(t *testing.T) {
 }
 
 func Test_recipe_columns_are_the_ruled_ones(t *testing.T) {
-	recipeScenario(t)
+	t.Parallel()
+	home := recipeScenario(t)
 	cases := []struct {
 		name string
 		file string
@@ -764,7 +796,8 @@ func Test_recipe_columns_are_the_ruled_ones(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			recipe := runShippedRecipe(t, c.file)
+			t.Parallel()
+			recipe := runShippedRecipe(t, home, c.file)
 
 			assert.Equal(t, c.want, recipe.Columns)
 		})

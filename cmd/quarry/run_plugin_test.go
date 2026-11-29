@@ -50,6 +50,7 @@ func wantPluginJSON(t *testing.T) string {
 }
 
 func Test_plugin_manifests_list_quarry_and_start_its_mcp_server(t *testing.T) {
+	t.Parallel()
 	marketplace := repoFile(t, ".claude-plugin/marketplace.json")
 	plugin := repoFile(t, "plugin/.claude-plugin/plugin.json")
 
@@ -59,6 +60,7 @@ func Test_plugin_manifests_list_quarry_and_start_its_mcp_server(t *testing.T) {
 }
 
 func Test_plugin_manifests_agree_on_where_the_plugin_lives_and_how_it_starts_quarry(t *testing.T) {
+	t.Parallel()
 	var marketplace struct {
 		Plugins []struct {
 			Name   string `json:"name"`
@@ -85,6 +87,7 @@ func Test_plugin_manifests_agree_on_where_the_plugin_lives_and_how_it_starts_qua
 }
 
 func Test_notices_and_prd_carry_the_ruled_plugin_edits(t *testing.T) {
+	t.Parallel()
 	tests := []struct {
 		name string
 		file string
@@ -171,6 +174,7 @@ func Test_notices_and_prd_carry_the_ruled_plugin_edits(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
+			t.Parallel()
 			assert.Contains(t, collapseWhitespace(repoFile(t, tt.file)), tt.want)
 		})
 	}
@@ -190,6 +194,7 @@ const (
 )
 
 func Test_readme_section_for_claude_code_is_verbatim_and_precedes_credits(t *testing.T) {
+	t.Parallel()
 	readme := repoFile(t, "README.md")
 
 	section := readmeSection(t, readmeClaudeCodeHeading)
@@ -199,6 +204,7 @@ func Test_readme_section_for_claude_code_is_verbatim_and_precedes_credits(t *tes
 }
 
 func Test_readme_section_for_installing_and_removing_the_plugin_is_verbatim(t *testing.T) {
+	t.Parallel()
 	readme := repoFile(t, "README.md")
 
 	section := readmeSection(t, readmeInstallHeading)

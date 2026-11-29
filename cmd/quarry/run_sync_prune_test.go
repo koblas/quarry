@@ -68,12 +68,13 @@ func snapshotFiles(t *testing.T, dir, suffix string) []string {
 }
 
 func Test_run_sync_deletes_the_snapshot_beyond_the_newest_12_and_prints_a_pruned_line(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.NoFileExists(t, filepath.Join(dir, fixtures[0].id+".sqlite"))
@@ -85,13 +86,14 @@ func Test_run_sync_deletes_the_snapshot_beyond_the_newest_12_and_prints_a_pruned
 }
 
 func Test_run_sync_deletes_nothing_when_validation_fails(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, oldSnapshots(keptSnapshots)...)
 	orphan := filepath.Join(dir, "19990101T000000Z.json")
 	require.NoError(t, os.WriteFile(orphan, []byte("{}"), 0o600))
 	bundle := unreconciledBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 
 	require.Equal(t, 1, exitCode, stderr.String())
 	assert.Len(t, snapshotFiles(t, dir, ".sqlite"), keptSnapshots+1)
@@ -101,20 +103,20 @@ func Test_run_sync_deletes_nothing_when_validation_fails(t *testing.T) {
 }
 
 // runSyncRemoving runs quarry sync with args under ctx, its Server removing files through remove.
-func runSyncRemoving(ctx context.Context, remove func(string) error, args ...string) (int, string, string) {
+func runSyncRemoving(ctx context.Context, home string, remove func(string) error, args ...string) (int, string, string) {
 	var stdout, stderr bytes.Buffer
-	env := testEnv(&stdout, &stderr)
+	env := testEnvIn(home, &stdout, &stderr)
 	env.NewServer = serverRemovingThrough(env.NewServer, remove)
 
 	exitCode := runWith(ctx, append([]string{"sync"}, args...), env)
 	return exitCode, stdout.String(), stderr.String()
 }
 
-// syncThenWrite syncs bundle under the test's HOME, writes fixtures beside the snapshot it took,
+// syncThenWrite syncs bundle under home, writes fixtures beside the snapshot it took,
 // and returns that snapshot's ID and the snapshots folder.
 func syncThenWrite(t *testing.T, home string, fixtures ...snapshotFixture) (string, string) {
 	t.Helper()
-	syncBundle(t, v9fixture.OpenBundle(t, filepath.Join(home, "Documents")))
+	syncBundleIn(t, home, v9fixture.OpenBundle(t, filepath.Join(home, "Documents")))
 	id := soleSnapshotIDUnder(t, home)
 	writeSnapshots(t, home, fixtures...)
 	return id, snapshotsDirUnder(home)
@@ -146,19 +148,20 @@ func copyOutsideFolder(t *testing.T, home, dir, id string) string {
 }
 
 // runSyncFrom runs quarry sync --from id with extra args.
-func runSyncFrom(t *testing.T, id string, extra ...string) (int, string, string) {
+func runSyncFrom(t *testing.T, home string, id string, extra ...string) (int, string, string) {
 	t.Helper()
-	exitCode, stdout, stderr := runCapture(context.Background(), append([]string{"sync", "--from", id}, extra...))
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, append([]string{"sync", "--from", id}, extra...))
 	return exitCode, stdout.String(), stderr.String()
 }
 
 func Test_run_sync_from_honours_snapshots_keep_from_config(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	older := oldSnapshots(3)
 	id, dir := syncThenWrite(t, home, older...)
 	writeConfig(t, home, snapshotsKeepConfig(2))
 
-	exitCode, stdout, stderr := runSyncFrom(t, id)
+	exitCode, stdout, stderr := runSyncFrom(t, home, id)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, []string{filepath.Join(dir, older[2].id+".sqlite"), filepath.Join(dir, id+".sqlite")}, snapshotFiles(t, dir, ".sqlite"))
@@ -166,13 +169,14 @@ func Test_run_sync_from_honours_snapshots_keep_from_config(t *testing.T) {
 }
 
 func Test_run_sync_from_json_carries_a_null_pruned_key_on_a_schema_mismatch(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.MissingSchemaBundle(t, filepath.Join(home, "Documents"))
-	syncCode, _, syncStderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir})
+	syncCode, _, syncStderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
 	require.Equal(t, 1, syncCode, syncStderr.String())
 	id := soleSnapshotIDUnder(t, home)
 
-	exitCode, stdout, _ := runSyncFrom(t, id, "--json")
+	exitCode, stdout, _ := runSyncFrom(t, home, id, "--json")
 
 	require.Equal(t, 1, exitCode)
 	prunedValue, present := prunedMember(t, stdout)
@@ -181,12 +185,13 @@ func Test_run_sync_from_json_carries_a_null_pruned_key_on_a_schema_mismatch(t *t
 }
 
 func Test_run_sync_warns_when_an_old_snapshot_cannot_be_deleted_and_still_succeeds(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runSyncRemoving(context.Background(), refusingRemove(fixtures[0].id+".sqlite"), "--quicken", bundle.Dir)
+	exitCode, stdout, stderr := runSyncRemoving(context.Background(), home, refusingRemove(fixtures[0].id+".sqlite"), "--quicken", bundle.Dir)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: cannot delete snapshot "+fixtures[0].id+": permission denied; run quarry snapshots prune to try again\n", stderr)
@@ -195,12 +200,13 @@ func Test_run_sync_warns_when_an_old_snapshot_cannot_be_deleted_and_still_succee
 }
 
 func Test_run_sync_prunes_the_snapshots_it_can_and_warns_about_the_one_it_cannot(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots + 2)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runSyncRemoving(context.Background(), refusingRemove(fixtures[1].id+".sqlite"), "--quicken", bundle.Dir)
+	exitCode, stdout, stderr := runSyncRemoving(context.Background(), home, refusingRemove(fixtures[1].id+".sqlite"), "--quicken", bundle.Dir)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: cannot delete snapshot "+fixtures[1].id+": permission denied; run quarry snapshots prune to try again\n", stderr)
@@ -211,12 +217,13 @@ func Test_run_sync_prunes_the_snapshots_it_can_and_warns_about_the_one_it_cannot
 }
 
 func Test_run_sync_from_an_older_snapshot_says_and_the_stores_own(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	newer := newerSnapshots(keptSnapshots)
 	older := oldSnapshots(1)
 	id, dir := syncThenWrite(t, home, append(newer, older...)...)
 
-	exitCode, stdout, stderr := runSyncFrom(t, id)
+	exitCode, stdout, stderr := runSyncFrom(t, home, id)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Regexp(t, fmt.Sprintf(`Pruned {4}1 snapshot beyond the newest %d and the store's own \(%s\)\n$`, keptSnapshots, megabytes(oldestBytes)), stdout)
@@ -226,11 +233,12 @@ func Test_run_sync_from_an_older_snapshot_says_and_the_stores_own(t *testing.T) 
 }
 
 func Test_run_sync_from_says_the_newest_one_when_snapshots_keep_is_1(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	id, dir := syncThenWrite(t, home, oldSnapshots(2)...)
 	writeConfig(t, home, snapshotsKeepConfig(1))
 
-	exitCode, stdout, stderr := runSyncFrom(t, id)
+	exitCode, stdout, stderr := runSyncFrom(t, home, id)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Regexp(t, fmt.Sprintf(`Pruned {4}2 snapshots beyond the newest one \(%s\)\n$`, megabytes(oldestBytes+middleBytes)), stdout)
@@ -238,14 +246,15 @@ func Test_run_sync_from_says_the_newest_one_when_snapshots_keep_is_1(t *testing.
 }
 
 func Test_run_sync_from_warns_when_it_cannot_list_the_snapshots_folder(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	id, dir := syncThenWrite(t, home)
 	kept := copyOutsideFolder(t, home, dir, id)
 	require.NoError(t, os.Chmod(dir, 0o300))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	exitCode, stdout, stderr := runSyncFrom(t, kept)
+	exitCode, stdout, stderr := runSyncFrom(t, home, kept)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Equal(t, "quarry: warning: cannot list "+snapshotsShown+" to delete old snapshots: permission denied; "+
@@ -300,12 +309,13 @@ func topLevelKeys(t *testing.T, raw string) []string {
 }
 
 func Test_run_sync_json_lists_what_it_pruned_after_store(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, []string{"snapshot", "schema", "store", "pruned", "warnings"}, topLevelKeys(t, stdout.String()))
@@ -320,10 +330,11 @@ func Test_run_sync_json_lists_what_it_pruned_after_store(t *testing.T) {
 }
 
 func Test_run_sync_json_carries_empty_pruned_lists_when_nothing_was_deleted(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, stderr := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	pruned, _ := prunedMember(t, stdout.String())
@@ -332,11 +343,12 @@ func Test_run_sync_json_carries_empty_pruned_lists_when_nothing_was_deleted(t *t
 }
 
 func Test_run_sync_json_carries_a_null_pruned_key_when_validation_fails(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	dir := writeSnapshots(t, home, oldSnapshots(keptSnapshots)...)
 	bundle := unreconciledBundle(t, filepath.Join(home, "Documents"))
 
-	exitCode, stdout, _ := runCapture(context.Background(), []string{"sync", "--quicken", bundle.Dir, "--json"})
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
 
 	require.Equal(t, 1, exitCode)
 	prunedValue, present := prunedMember(t, stdout.String())
@@ -346,13 +358,14 @@ func Test_run_sync_json_carries_a_null_pruned_key_when_validation_fails(t *testi
 }
 
 func Test_run_sync_json_lists_a_failed_delete_in_pruned_and_in_warnings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
 	warning := "cannot delete snapshot " + fixtures[0].id + ": permission denied; run quarry snapshots prune to try again"
 
-	exitCode, stdout, stderr := runSyncRemoving(context.Background(), refusingRemove(fixtures[0].id+".sqlite"), "--quicken", bundle.Dir, "--json")
+	exitCode, stdout, stderr := runSyncRemoving(context.Background(), home, refusingRemove(fixtures[0].id+".sqlite"), "--quicken", bundle.Dir, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	doc := decodeSyncDoc(t, stdout)
@@ -367,14 +380,15 @@ func Test_run_sync_json_lists_a_failed_delete_in_pruned_and_in_warnings(t *testi
 }
 
 func Test_run_sync_from_json_names_the_unlistable_folder_by_its_absolute_path_in_warnings(t *testing.T) {
+	t.Parallel()
 	skipAsRoot(t)
-	home := newHome(t)
+	home := newTestHome(t)
 	id, dir := syncThenWrite(t, home)
 	kept := copyOutsideFolder(t, home, dir, id)
 	require.NoError(t, os.Chmod(dir, 0o300))
 	t.Cleanup(func() { _ = os.Chmod(dir, 0o700) })
 
-	exitCode, stdout, stderr := runSyncFrom(t, kept, "--json")
+	exitCode, stdout, stderr := runSyncFrom(t, home, kept, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
 	pruned, _ := prunedMember(t, stdout)
@@ -386,14 +400,15 @@ func Test_run_sync_from_json_names_the_unlistable_folder_by_its_absolute_path_in
 }
 
 func Test_run_sync_json_lists_the_prune_warnings_after_config_and_history_warnings(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	writeStatusFixtureBundle(t, home)
 	corruptPreviousStore(t, home)
 	writeConfig(t, home, "snapshot.keep = 3\n")
 	fixtures := oldSnapshots(keptSnapshots)
 	writeSnapshots(t, home, fixtures...)
 
-	exitCode, out, errOut := runSyncRemoving(context.Background(), refusingRemove(fixtures[0].id+".sqlite"),
+	exitCode, out, errOut := runSyncRemoving(context.Background(), home, refusingRemove(fixtures[0].id+".sqlite"),
 		"--quicken", filepath.Join(home, "Documents", "Home.quicken"), "--json")
 
 	require.Equal(t, 0, exitCode, errOut)
@@ -418,7 +433,7 @@ type interruptedRun struct {
 // newest of them is refused, the next cancels the run once deleted, the oldest is never attempted.
 func interruptedSync(t *testing.T, args ...string) interruptedRun {
 	t.Helper()
-	home := newHome(t)
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots + 2)
 	dir := writeSnapshots(t, home, fixtures...)
 	bundle := v9fixture.OpenBundle(t, filepath.Join(home, "Documents"))
@@ -426,11 +441,12 @@ func interruptedSync(t *testing.T, args ...string) interruptedRun {
 	t.Cleanup(cancel)
 	remove := cancellingRemove(cancel, fixtures[1].id+".json", fixtures[2].id+".sqlite")
 
-	exitCode, stdout, stderr := runSyncRemoving(ctx, remove, append([]string{"--quicken", bundle.Dir}, args...)...)
+	exitCode, stdout, stderr := runSyncRemoving(ctx, home, remove, append([]string{"--quicken", bundle.Dir}, args...)...)
 	return interruptedRun{fixtures: fixtures, dir: dir, exitCode: exitCode, stdout: stdout, stderr: stderr}
 }
 
 func Test_run_sync_says_it_was_interrupted_while_deleting_old_snapshots(t *testing.T) {
+	t.Parallel()
 	got := interruptedSync(t)
 	fixtures, stdout, stderr := got.fixtures, got.stdout, got.stderr
 
@@ -444,6 +460,7 @@ func Test_run_sync_says_it_was_interrupted_while_deleting_old_snapshots(t *testi
 }
 
 func Test_run_sync_json_prints_the_document_when_interrupted_while_deleting_old_snapshots(t *testing.T) {
+	t.Parallel()
 	got := interruptedSync(t, "--json")
 	fixtures := got.fixtures
 
@@ -460,7 +477,8 @@ func Test_run_sync_json_prints_the_document_when_interrupted_while_deleting_old_
 }
 
 func Test_run_sync_succeeds_when_interrupted_with_no_snapshot_left_to_delete(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	fixtures := oldSnapshots(keptSnapshots)
 	dir := writeSnapshots(t, home, fixtures...)
 	orphan := filepath.Join(dir, "19990101T000000Z.json")
@@ -469,7 +487,7 @@ func Test_run_sync_succeeds_when_interrupted_with_no_snapshot_left_to_delete(t *
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)
 
-	exitCode, stdout, stderr := runSyncRemoving(ctx, cancellingRemove(cancel, fixtures[0].id+".json", ""), "--quicken", bundle.Dir)
+	exitCode, stdout, stderr := runSyncRemoving(ctx, home, cancellingRemove(cancel, fixtures[0].id+".json", ""), "--quicken", bundle.Dir)
 
 	require.Equal(t, 0, exitCode, stderr)
 	assert.Empty(t, stderr)

@@ -75,13 +75,11 @@ func Test_default_env_reports_this_binary_as_quarrys_path(t *testing.T) {
 }
 
 func Test_test_env_points_claude_at_no_real_desktop(t *testing.T) {
-	realHome, err := os.UserHomeDir()
-	require.NoError(t, err)
-
-	env := testEnv(io.Discard, io.Discard)
+	t.Parallel()
+	env := testEnvIn(newTestHome(t), io.Discard, io.Discard)
 
 	assert.NotEqual(t, realHome, env.Home)
-	_, err = os.Stat(filepath.Join(env.Home, "Library", "Application Support", "Claude"))
+	_, err := os.Stat(filepath.Join(env.Home, "Library", "Application Support", "Claude"))
 	require.ErrorIs(t, err, fs.ErrNotExist)
 	exe, err := env.Executable()
 	require.NoError(t, err)

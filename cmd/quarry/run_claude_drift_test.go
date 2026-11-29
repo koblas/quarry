@@ -16,8 +16,10 @@ import (
 const claudePluginLinePrefix = "  claude plugin "
 
 func Test_claude_commands_agree_with_the_manifests_and_readme(t *testing.T) {
-	install := claudePluginLines(t, "install")
-	uninstall := claudePluginLines(t, "uninstall")
+	t.Parallel()
+	home := newTestHome(t)
+	install := claudePluginLines(t, home, "install")
+	uninstall := claudePluginLines(t, home, "uninstall")
 	section := readmeSection(t, readmeInstallHeading)
 	claudeCodeSection := readmeSection(t, readmeClaudeCodeHeading)
 	var marketplace struct {
@@ -46,10 +48,10 @@ func Test_claude_commands_agree_with_the_manifests_and_readme(t *testing.T) {
 }
 
 // claudePluginLines are the `claude plugin ...` command lines in `quarry claude <name> --help`.
-func claudePluginLines(t *testing.T, name string) []string {
+func claudePluginLines(t *testing.T, home string, name string) []string {
 	t.Helper()
 	var stdout, stderr bytes.Buffer
-	require.Equal(t, 0, run(context.Background(), []string{"claude", name, "--help"}, &stdout, &stderr))
+	require.Equal(t, 0, runIn(context.Background(), home, []string{"claude", name, "--help"}, &stdout, &stderr))
 	var lines []string
 	for line := range strings.SplitSeq(stdout.String(), "\n") {
 		if strings.HasPrefix(line, claudePluginLinePrefix) {

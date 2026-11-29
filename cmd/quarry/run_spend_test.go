@@ -18,7 +18,8 @@ import (
 )
 
 func Test_run_spend_shows_this_years_spending_by_category_in_each_currency(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -33,7 +34,7 @@ func Test_run_spend_shows_this_years_spending_by_category_in_each_currency(t *te
 		spendSplit{id: "s07", account: "acct-cad", category: "cat-fuel", currency: "CAD", day: day(2026, 9, 30), cents: -77700},
 	))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"spend"}, time.Date(2026, 9, 29, 22, 0, 0, 0, utcMinus5))
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"spend"}, time.Date(2026, 9, 29, 22, 0, 0, 0, utcMinus5))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+noRatesLine+"\n", stderr.String())
@@ -50,7 +51,8 @@ func Test_run_spend_shows_this_years_spending_by_category_in_each_currency(t *te
 }
 
 func Test_run_spend_leaves_out_accounts_quicken_does_not_use_in_reports(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-in", 1),
@@ -60,7 +62,7 @@ func Test_run_spend_leaves_out_accounts_quicken_does_not_use_in_reports(t *testi
 		spendSplit{id: "s02", account: "acct-out", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 11), cents: -900},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Empty(t, stderr.String())
@@ -73,7 +75,8 @@ func Test_run_spend_leaves_out_accounts_quicken_does_not_use_in_reports(t *testi
 }
 
 func Test_run_spend_counts_only_the_accounts_it_is_given(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-chq", 1),
@@ -85,7 +88,7 @@ func Test_run_spend_counts_only_the_accounts_it_is_given(t *testing.T) {
 		spendSplit{id: "s03", account: "acct-sav", category: "cat-fuel", currency: "CAD", day: day(2026, 3, 12), cents: -300},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(),
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home,
 		[]string{"spend", "--account", "chequing", "--account", "acct-visa", "--account", "Chequing"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
@@ -99,7 +102,8 @@ func Test_run_spend_counts_only_the_accounts_it_is_given(t *testing.T) {
 }
 
 func Test_run_spend_warns_that_a_named_account_is_left_out_of_reports(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			{ID: "acct-old", SourceID: 1, Name: "Old Card", Type: "credit_card", Currency: "CAD", Active: true, NotInReports: true},
@@ -107,7 +111,7 @@ func Test_run_spend_warns_that_a_named_account_is_left_out_of_reports(t *testing
 		spendSplit{id: "s01", account: "acct-old", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -900},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--account", "Old Card"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--account", "Old Card"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: account \"Old Card\" is not used in reports in Quicken, so spend leaves it out; "+
@@ -117,7 +121,8 @@ func Test_run_spend_warns_that_a_named_account_is_left_out_of_reports(t *testing
 }
 
 func Test_run_spend_warns_that_a_named_linked_tracking_account_is_left_out(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			{ID: "acct-401k", SourceID: 1, Name: "Netskope 401(k)", Type: "retirement", Currency: "USD", Active: true, NotInReports: true, LinkedTracking: true},
@@ -125,7 +130,7 @@ func Test_run_spend_warns_that_a_named_linked_tracking_account_is_left_out(t *te
 		spendSplit{id: "s01", account: "acct-401k", category: "cat-groceries", currency: "USD", day: day(2026, 3, 10), cents: -900},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--account", "Netskope 401(k)"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--account", "Netskope 401(k)"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: account \"Netskope 401(k)\" uses linked account tracking in Quicken, "+
@@ -135,7 +140,8 @@ func Test_run_spend_warns_that_a_named_linked_tracking_account_is_left_out(t *te
 }
 
 func Test_run_spend_ranges_a_linked_and_a_reported_named_account_over_the_reported_one(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			{ID: "acct-401k", SourceID: 1, Name: "Netskope 401(k)", Type: "retirement", Currency: "USD", Active: true, LinkedTracking: true},
@@ -146,7 +152,7 @@ func Test_run_spend_ranges_a_linked_and_a_reported_named_account_over_the_report
 		spendSplit{id: "s03", account: "acct-chq", category: "cat-groceries", currency: "CAD", day: day(2019, 3, 5), cents: -100},
 	))
 
-	exitCode, _, stderr := runSpendCapture(context.Background(),
+	exitCode, _, stderr := runSpendCaptureIn(context.Background(), home,
 		[]string{"spend", "--account", "Netskope 401(k)", "--account", "Chequing"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
@@ -157,6 +163,7 @@ func Test_run_spend_ranges_a_linked_and_a_reported_named_account_over_the_report
 }
 
 func Test_run_spend_refuses_an_account_it_cannot_pick(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name string
 		arg  string
@@ -180,14 +187,15 @@ func Test_run_spend_refuses_an_account_it_cannot_pick(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, spendRows([]store.Account{
 				chequingAccount("acct-chq", 1),
 				{ID: "acct-977", SourceID: 2, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true},
 				{ID: "acct-812", SourceID: 3, Name: "Visa", Type: "credit_card", Currency: "CAD", Active: true},
 			}))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--account", c.arg})
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--account", c.arg})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Equal(t, c.want, stderr.String())
@@ -197,7 +205,8 @@ func Test_run_spend_refuses_an_account_it_cannot_pick(t *testing.T) {
 }
 
 func Test_run_spend_by_payee_groups_spending_by_payee_and_currency_biggest_first(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -210,7 +219,7 @@ func Test_run_spend_by_payee_groups_spending_by_payee_and_currency_biggest_first
 		spendSplit{id: "s05", account: "acct-usd", category: "cat-groceries", payee: "payee-costco", currency: "USD", day: day(2026, 4, 1), cents: -31210},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--by", "payee"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--by", "payee"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+noRatesLine+"\n", stderr.String())
@@ -227,7 +236,8 @@ func Test_run_spend_by_payee_groups_spending_by_payee_and_currency_biggest_first
 }
 
 func Test_run_spend_by_tag_counts_a_two_tag_split_under_both_tags_once_in_the_total_and_warns(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -239,7 +249,7 @@ func Test_run_spend_by_tag_counts_a_two_tag_split_under_both_tags_once_in_the_to
 		spendSplit{id: "s04", account: "acct-usd", category: "cat-groceries", currency: "USD", day: day(2026, 4, 1), cents: -31210, tags: []string{"tag-alpha"}},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--by", "tag"})
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--by", "tag"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	const row = "%-8s  %-8s  %6s\n"
@@ -258,7 +268,8 @@ func Test_run_spend_by_tag_counts_a_two_tag_split_under_both_tags_once_in_the_to
 }
 
 func Test_run_spend_by_month_fills_empty_months_and_marks_a_cut_short_month_partial(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -268,7 +279,7 @@ func Test_run_spend_by_month_fills_empty_months_and_marks_a_cut_short_month_part
 		spendSplit{id: "s03", account: "acct-cad", category: "cat-fuel", currency: "CAD", day: day(2026, 3, 10), cents: -12000},
 	))
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(),
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home,
 		[]string{"spend", "--by", "month", "--since", "2026-01-15", "--until", "2026-03"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
@@ -283,6 +294,7 @@ func Test_run_spend_by_month_fills_empty_months_and_marks_a_cut_short_month_part
 }
 
 func Test_run_spend_says_when_the_period_holds_nothing(t *testing.T) {
+	t.Parallel()
 	const emptyTable = "Spending 2026-01-01 to 2026-02-28 in all accounts, amounts in CAD\n\nCategory  Currency  Spent\n"
 	cases := []struct {
 		name       string
@@ -305,12 +317,13 @@ func Test_run_spend_says_when_the_period_holds_nothing(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, spendRows([]store.Account{
 				chequingAccount("acct-chq", 1),
 			}, c.splits...))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(),
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home,
 				[]string{"spend", "--since", "2026-01", "--until", "2026-02"})
 
 			require.Equal(t, 0, exitCode, stderr.String())
@@ -339,9 +352,9 @@ var rateOnJan2 = store.Rate{Date: day(2026, 1, 2), USDCAD: money.Rate(1_250_000)
 
 // runSpendDoc runs spend with args plus --json, requires it to succeed, and decodes the part of its document that
 // T names, returning that and stderr.
-func runSpendDoc[T any](tb testing.TB, args ...string) (T, string) {
+func runSpendDoc[T any](tb testing.TB, home string, args ...string) (T, string) {
 	tb.Helper()
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend", "--json"}, args...))
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend", "--json"}, args...))
 	require.Equal(tb, 0, exitCode, stderr.String())
 	var doc T
 	require.NoError(tb, json.Unmarshal(stdout.Bytes(), &doc), stdout.String())
@@ -349,14 +362,15 @@ func runSpendDoc[T any](tb testing.TB, args ...string) (T, string) {
 }
 
 // runSpendJSON is runSpendDoc over the currency tests' spendReport.
-func runSpendJSON(tb testing.TB, args ...string) (spendReport, string) {
+func runSpendJSON(tb testing.TB, home string, args ...string) (spendReport, string) {
 	tb.Helper()
-	return runSpendDoc[spendReport](tb, args...)
+	return runSpendDoc[spendReport](tb, home, args...)
 }
 
 func Test_run_spend_converts_every_split_to_cad_by_default(t *testing.T) {
+	t.Parallel()
 	// Two 0.10 USD splits at 1.25 make 0.26 rounded each, 0.25 summed first.
-	home := newHome(t)
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
@@ -367,7 +381,8 @@ func Test_run_spend_converts_every_split_to_cad_by_default(t *testing.T) {
 	), rateOnJan2)
 
 	t.Run("text", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -381,7 +396,8 @@ func Test_run_spend_converts_every_split_to_cad_by_default(t *testing.T) {
 	})
 
 	t.Run("json", func(t *testing.T) {
-		doc, stderr := runSpendJSON(t)
+		t.Parallel()
+		doc, stderr := runSpendJSON(t, home)
 
 		assert.Empty(t, stderr)
 		assert.Equal(t, spendReport{
@@ -396,6 +412,7 @@ func Test_run_spend_converts_every_split_to_cad_by_default(t *testing.T) {
 }
 
 func Test_run_spend_takes_its_currency_from_the_config_unless_the_flag_names_one(t *testing.T) {
+	t.Parallel()
 	const (
 		unset     = ""
 		malformed = "[snapshots\nkeep = 24\n"
@@ -452,7 +469,8 @@ func Test_run_spend_takes_its_currency_from_the_config_unless_the_flag_names_one
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStoreWithRates(t, home, spendRows(
 				[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 				spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -10000},
@@ -463,7 +481,8 @@ func Test_run_spend_takes_its_currency_from_the_config_unless_the_flag_names_one
 			}
 
 			t.Run("text", func(t *testing.T) {
-				exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, c.flag...))
+				t.Parallel()
+				exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, c.flag...))
 
 				require.Equal(t, 0, exitCode, stderr.String())
 				assert.Empty(t, stderr.String())
@@ -471,7 +490,8 @@ func Test_run_spend_takes_its_currency_from_the_config_unless_the_flag_names_one
 			})
 
 			t.Run("json", func(t *testing.T) {
-				doc, stderr := runSpendJSON(t, c.flag...)
+				t.Parallel()
+				doc, stderr := runSpendJSON(t, home, c.flag...)
 
 				assert.Empty(t, stderr)
 				assert.Equal(t, c.doc, doc)
@@ -502,6 +522,7 @@ func totalCells(totals []spendMoney) [][]string {
 }
 
 func Test_run_spend_converts_the_edge_cases_in_each_reporting_currency(t *testing.T) {
+	t.Parallel()
 	const thisYear = "Spending 2026-01-01 to 2026-09-29 in "
 	cad100 := []spendMoney{{Currency: "CAD", Spent: "100.00"}}
 	usd80 := []spendMoney{{Currency: "USD", Spent: "80.00"}}
@@ -550,17 +571,18 @@ func Test_run_spend_converts_the_edge_cases_in_each_reporting_currency(t *testin
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStoreWithRates(t, home, spendRows(c.accounts, c.splits...), c.rate)
 
 			for _, currency := range c.currencies {
 				args := append([]string{"--currency", currency}, c.args...)
 				wantCaption := c.caption + map[string]string{"CAD": ", amounts in CAD", "USD": ", amounts in USD", "native": ""}[currency]
 
-				exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, args...))
+				exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
 				require.Equal(t, 0, exitCode, stderr.String())
 				gotCaption, gotTotals := spendTextView(stdout.String())
-				doc, jsonStderr := runSpendJSON(t, args...)
+				doc, jsonStderr := runSpendJSON(t, home, args...)
 
 				assert.Empty(t, stderr.String(), currency)
 				assert.Empty(t, jsonStderr, currency)
@@ -574,12 +596,14 @@ func Test_run_spend_converts_the_edge_cases_in_each_reporting_currency(t *testin
 }
 
 func Test_run_spend_of_an_empty_window_names_the_currency_and_lists_no_rows_beside_the_empty_window_note(t *testing.T) {
+	t.Parallel()
 	const emptyWindowWarning = "quarry: warning: no spending from 2020-01-01 to 2020-12-31; the store's transactions run 2026-03-11 to 2026-03-11\n"
 	const caption = "Spending 2020-01-01 to 2020-12-31 in all accounts"
 	suffixes := map[string]string{"CAD": ", amounts in CAD", "USD": ", amounts in USD", "native": ""}
 	for currency, suffix := range suffixes {
 		t.Run(currency, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStoreWithRates(t, home, spendRows(
 				[]store.Account{usdChequingAccount("acct-usd", 2)},
 				spendSplit{id: "s1", account: "acct-usd", category: "cat-groceries", currency: "USD", day: day(2026, 3, 11), cents: -8000},
@@ -587,7 +611,8 @@ func Test_run_spend_of_an_empty_window_names_the_currency_and_lists_no_rows_besi
 			window := []string{"--currency", currency, "--since", "2020-01-01", "--until", "2020-12-31"}
 
 			t.Run("text", func(t *testing.T) {
-				exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, window...))
+				t.Parallel()
+				exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, window...))
 
 				require.Equal(t, 0, exitCode, stderr.String())
 				assert.Equal(t, caption+suffix+"\n\nCategory  Currency  Spent\n", stdout.String())
@@ -595,7 +620,8 @@ func Test_run_spend_of_an_empty_window_names_the_currency_and_lists_no_rows_besi
 			})
 
 			t.Run("json", func(t *testing.T) {
-				doc, stderr := runSpendJSON(t, window...)
+				t.Parallel()
+				doc, stderr := runSpendJSON(t, home, window...)
 
 				assert.Equal(t, currency, doc.Currency)
 				assert.Equal(t, []spendMoney{}, doc.Rows)
@@ -607,7 +633,8 @@ func Test_run_spend_of_an_empty_window_names_the_currency_and_lists_no_rows_besi
 }
 
 func Test_run_spend_json_reads_back_with_every_amount_in_the_reporting_currency(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s1", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
@@ -615,7 +642,7 @@ func Test_run_spend_json_reads_back_with_every_amount_in_the_reporting_currency(
 		spendSplit{id: "s3", account: "acct-usd", category: "cat-fuel", currency: "USD", day: day(2026, 3, 12), cents: -3333},
 	), rateOnJan2)
 
-	doc, _ := runSpendJSON(t, "--by", "category")
+	doc, _ := runSpendJSON(t, home, "--by", "category")
 
 	require.Len(t, doc.Totals, 1)
 	var rowCents int64
@@ -637,7 +664,8 @@ func centsOf(t *testing.T, amount string) int64 {
 }
 
 func Test_run_spend_json_returns_spending_as_a_document(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{
 			chequingAccount("acct-cad", 1),
@@ -649,7 +677,7 @@ func Test_run_spend_json_returns_spending_as_a_document(t *testing.T) {
 		spendSplit{id: "s04", account: "acct-usd", category: "cat-groceries", currency: "USD", day: day(2026, 4, 1), cents: -31210},
 	))
 
-	exitCode, stdout, stderr := runSpendCaptureAt(context.Background(), []string{"spend", "--json"}, time.Date(2026, 9, 29, 22, 0, 0, 0, utcMinus5))
+	exitCode, stdout, stderr := runSpendCaptureAtIn(context.Background(), home, []string{"spend", "--json"}, time.Date(2026, 9, 29, 22, 0, 0, 0, utcMinus5))
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+noRatesLine+"\n", stderr.String())
@@ -699,8 +727,9 @@ func Test_run_spend_json_returns_spending_as_a_document(t *testing.T) {
 `, stdout.String())
 }
 
-// HOME holds no store: exit 2 (not the missing-store 1) shows each check runs first.
+// The home holds no store: exit 2 (not the missing-store 1) shows each check runs first.
 func Test_run_spend_rejects_a_period_it_cannot_use(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name       string
 		args       []string
@@ -740,9 +769,10 @@ func Test_run_spend_rejects_a_period_it_cannot_use(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			t.Setenv("HOME", t.TempDir())
+			t.Parallel()
+			home := t.TempDir()
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), c.args)
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, c.args)
 
 			assert.Equal(t, 2, exitCode)
 			assert.Empty(t, stdout.String())
@@ -752,13 +782,15 @@ func Test_run_spend_rejects_a_period_it_cannot_use(t *testing.T) {
 }
 
 func Test_run_report_commands_refuse_when_home_is_unset(t *testing.T) {
+	t.Parallel()
 	commands := []string{"spend", "cashflow", "recurring", "anomalies", "search", "holdings", "networth", "acb", "summary"}
 
 	for _, command := range commands {
 		t.Run(command, func(t *testing.T) {
-			t.Setenv("HOME", "")
+			t.Parallel()
+			home := ""
 
-			exitCode, stdout, stderr := runCapture(context.Background(), []string{command})
+			exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{command})
 
 			assert.Equal(t, 1, exitCode)
 			assert.Empty(t, stdout.String())
@@ -783,7 +815,8 @@ type unconvertedDoc struct {
 }
 
 func Test_run_spend_lists_a_split_before_the_first_rate_in_its_own_currency_and_warns(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
@@ -793,7 +826,8 @@ func Test_run_spend_lists_a_split_before_the_first_rate_in_its_own_currency_and_
 	), rateOnJan2)
 
 	t.Run("text", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend"})
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, "quarry: warning: "+beforeFirstRateLine+"\n", stderr.String())
@@ -810,7 +844,8 @@ func Test_run_spend_lists_a_split_before_the_first_rate_in_its_own_currency_and_
 	})
 
 	t.Run("json", func(t *testing.T) {
-		doc, stderr := runSpendUnconverted(t)
+		t.Parallel()
+		doc, stderr := runSpendUnconverted(t, home)
 
 		assert.Equal(t, "quarry: warning: "+beforeFirstRateLine+"\n", stderr)
 		assert.Equal(t, []string{beforeFirstRateLine}, doc.Warnings)
@@ -822,16 +857,18 @@ func Test_run_spend_lists_a_split_before_the_first_rate_in_its_own_currency_and_
 }
 
 func Test_run_spend_without_rates_lists_each_currency_natively_and_warns_only_when_a_conversion_is_needed(t *testing.T) {
+	t.Parallel()
 	const row = "%-14s  %-8s  %6s\n"
 	t.Run("CAD and USD data warns that there are no rates", func(t *testing.T) {
-		home := newHome(t)
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, spendRows(
 			[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 			spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
 			spendSplit{id: "s02", account: "acct-usd", category: "cat-groceries", currency: "USD", day: day(2026, 4, 1), cents: -1000},
 		))
 
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend"})
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, "quarry: warning: "+noRatesLine+"\n", stderr.String())
@@ -842,18 +879,19 @@ func Test_run_spend_without_rates_lists_each_currency_natively_and_warns_only_wh
 			fmt.Sprintf(row, "Total", "CAD", "123.45")+
 			fmt.Sprintf(row, "Total", "USD", "10.00"),
 			stdout.String())
-		doc, _ := runSpendUnconverted(t)
+		doc, _ := runSpendUnconverted(t, home)
 		assert.Equal(t, []string{noRatesLine}, doc.Warnings)
 	})
 
 	t.Run("all-CAD data in CAD needs no conversion and stays quiet", func(t *testing.T) {
-		home := newHome(t)
+		t.Parallel()
+		home := newTestHome(t)
 		replaceStore(t, home, spendRows(
 			[]store.Account{chequingAccount("acct-cad", 1)},
 			spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
 		))
 
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend"})
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend"})
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Empty(t, stderr.String())
@@ -862,15 +900,15 @@ func Test_run_spend_without_rates_lists_each_currency_natively_and_warns_only_wh
 			fmt.Sprintf(row, "Food:Groceries", "CAD", "123.45")+
 			fmt.Sprintf(row, "Total", "CAD", "123.45"),
 			stdout.String())
-		doc, _ := runSpendUnconverted(t)
+		doc, _ := runSpendUnconverted(t, home)
 		assert.Equal(t, []string{}, doc.Warnings)
 	})
 }
 
 // runSpendUnconverted is runSpendDoc over the warnings tests' unconvertedDoc.
-func runSpendUnconverted(tb testing.TB, args ...string) (unconvertedDoc, string) {
+func runSpendUnconverted(tb testing.TB, home string, args ...string) (unconvertedDoc, string) {
 	tb.Helper()
-	return runSpendDoc[unconvertedDoc](tb, args...)
+	return runSpendDoc[unconvertedDoc](tb, home, args...)
 }
 
 // unconvertedCell is one report on a store, in text and --json, with the warnings it must give.
@@ -888,6 +926,7 @@ const (
 )
 
 func Test_run_spend_in_usd_without_rates_warns_only_when_a_conversion_is_needed(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name    string
 		account store.Account
@@ -909,12 +948,13 @@ func Test_run_spend_in_usd_without_rates_warns_only_when_a_conversion_is_needed(
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, spendRows([]store.Account{c.account}, c.split))
 			args := []string{"--currency", "USD"}
 
-			exitCode, _, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, args...))
-			doc, echoedStderr := runSpendUnconverted(t, args...)
+			exitCode, _, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
+			doc, echoedStderr := runSpendUnconverted(t, home, args...)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, warningLines(c.want), stderr.String())
@@ -925,7 +965,8 @@ func Test_run_spend_in_usd_without_rates_warns_only_when_a_conversion_is_needed(
 }
 
 func Test_run_spend_warns_once_per_report_with_the_count_of_its_own_accounts_and_currency(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-cad", category: "cat-groceries", currency: "CAD", day: day(2026, 3, 10), cents: -12345},
@@ -947,8 +988,9 @@ func Test_run_spend_warns_once_per_report_with_the_count_of_its_own_accounts_and
 
 	for _, c := range cells {
 		t.Run(c.name, func(t *testing.T) {
-			exitCode, _, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, c.args...))
-			doc, echoedStderr := runSpendUnconverted(t, c.args...)
+			t.Parallel()
+			exitCode, _, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, c.args...))
+			doc, echoedStderr := runSpendUnconverted(t, home, c.args...)
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Equal(t, warningLines(c.want), stderr.String())
@@ -959,7 +1001,8 @@ func Test_run_spend_warns_once_per_report_with_the_count_of_its_own_accounts_and
 }
 
 func Test_run_spend_by_month_lists_the_other_currency_only_in_the_month_that_holds_it(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-usd", category: "cat-fuel", currency: "USD", day: day(2026, 1, 1), cents: -1000},
@@ -970,7 +1013,8 @@ func Test_run_spend_by_month_lists_the_other_currency_only_in_the_month_that_hol
 	wantRows := []string{"2026-01 CAD", "2026-01 USD", "2026-02 CAD", "2026-03 CAD"}
 
 	t.Run("text", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, args...))
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, "Spending 2026-01-01 to 2026-03-31 in all accounts, amounts in CAD\n\n"+
@@ -984,7 +1028,8 @@ func Test_run_spend_by_month_lists_the_other_currency_only_in_the_month_that_hol
 	})
 
 	t.Run("json", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend", "--json"}, args...))
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend", "--json"}, args...))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		var doc struct {
@@ -1002,7 +1047,8 @@ func Test_run_spend_by_month_lists_the_other_currency_only_in_the_month_that_hol
 	})
 
 	t.Run("native fills every currency in every month", func(t *testing.T) {
-		exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend", "--currency", "native"}, args...))
+		t.Parallel()
+		exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend", "--currency", "native"}, args...))
 
 		require.Equal(t, 0, exitCode, stderr.String())
 		assert.Equal(t, 6, strings.Count(stdout.String(), "\n2026-0"), stdout.String())
@@ -1010,32 +1056,34 @@ func Test_run_spend_by_month_lists_the_other_currency_only_in_the_month_that_hol
 }
 
 func Test_run_spend_of_an_unrated_empty_window_gives_only_the_empty_window_note(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStore(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-usd", category: "cat-fuel", currency: "USD", day: day(2026, 3, 10), cents: -1000},
 	))
 
-	exitCode, _, stderr := runSpendCapture(context.Background(), []string{"spend", "--since", "2020-01-01", "--until", "2020-12-31"})
+	exitCode, _, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--since", "2020-01-01", "--until", "2020-12-31"})
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	const note = "no spending from 2020-01-01 to 2020-12-31; the store's transactions run 2026-03-10 to 2026-03-10"
 	assert.Equal(t, warningLines([]string{note}), stderr.String())
-	doc, echoedStderr := runSpendUnconverted(t, "--since", "2020-01-01", "--until", "2020-12-31")
+	doc, echoedStderr := runSpendUnconverted(t, home, "--since", "2020-01-01", "--until", "2020-12-31")
 	assert.Equal(t, stderr.String(), echoedStderr)
 	assert.Equal(t, []string{note}, doc.Warnings)
 }
 
 func Test_run_spend_by_month_of_an_empty_window_lists_no_rows_beside_the_empty_window_note(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{chequingAccount("acct-cad", 1), usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-usd", category: "cat-fuel", currency: "USD", day: day(2026, 3, 10), cents: -1000},
 	), rateOnJan2)
 	args := []string{"--by", "month", "--since", "2020-01", "--until", "2020-03"}
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, args...))
-	doc, _ := runSpendUnconverted(t, args...)
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
+	doc, _ := runSpendUnconverted(t, home, args...)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Spending 2020-01-01 to 2020-03-31 in all accounts, amounts in CAD\n\n"+
@@ -1046,15 +1094,16 @@ func Test_run_spend_by_month_of_an_empty_window_lists_no_rows_beside_the_empty_w
 }
 
 func Test_run_spend_by_month_of_a_window_holding_only_unconverted_rows_still_lists_the_report_currency_zero_rows(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	replaceStoreWithRates(t, home, spendRows(
 		[]store.Account{usdChequingAccount("acct-usd", 2)},
 		spendSplit{id: "s01", account: "acct-usd", category: "cat-fuel", currency: "USD", day: day(2025, 12, 20), cents: -1000},
 	), rateOnJan2)
 	args := []string{"--by", "month", "--since", "2025-11", "--until", "2025-12"}
 
-	exitCode, stdout, stderr := runSpendCapture(context.Background(), append([]string{"spend"}, args...))
-	doc, _ := runSpendUnconverted(t, args...)
+	exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, append([]string{"spend"}, args...))
+	doc, _ := runSpendUnconverted(t, home, args...)
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "Spending 2025-11-01 to 2025-12-31 in all accounts, amounts in CAD\n\n"+
@@ -1076,6 +1125,7 @@ func spendCurrencies(rows []spendMoney) []string {
 }
 
 func Test_run_spend_counts_the_whole_period_it_is_given(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		since, until string
@@ -1110,7 +1160,8 @@ func Test_run_spend_counts_the_whole_period_it_is_given(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			replaceStore(t, home, spendRows(
 				[]store.Account{chequingAccount("acct-cad", 1)},
 				spendSplit{id: "s01", account: "acct-cad", category: "cat-fuel", currency: "CAD", day: day(2024, 1, 1), cents: -1000},
@@ -1119,7 +1170,7 @@ func Test_run_spend_counts_the_whole_period_it_is_given(t *testing.T) {
 				spendSplit{id: "s04", account: "acct-cad", category: "cat-fuel", currency: "CAD", day: day(2099, 6, 1), cents: -8000},
 			))
 
-			exitCode, stdout, stderr := runSpendCapture(context.Background(), []string{"spend", "--since", c.since, "--until", c.until})
+			exitCode, stdout, stderr := runSpendCaptureIn(context.Background(), home, []string{"spend", "--since", c.since, "--until", c.until})
 
 			require.Equal(t, 0, exitCode, stderr.String())
 			assert.Empty(t, stderr.String())

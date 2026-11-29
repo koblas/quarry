@@ -31,6 +31,7 @@ const (
 )
 
 func Test_run_mcp_spending_returns_the_spend_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		store     func(*testing.T, string)
@@ -61,6 +62,7 @@ func Test_run_mcp_spending_returns_the_spend_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, cliArgs: c.cliArgs, tool: "spending", arguments: c.arguments,
 			})
@@ -72,6 +74,7 @@ func Test_run_mcp_spending_returns_the_spend_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_spending_reads_the_config_only_when_currency_is_absent(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name         string
 		config       string
@@ -90,6 +93,7 @@ func Test_run_mcp_spending_reads_the_config_only_when_currency_is_absent(t *test
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: populatedAnalysisStore, config: c.config, cliArgs: c.cliArgs, tool: "spending", arguments: c.arguments,
 			})
@@ -105,15 +109,16 @@ func Test_run_mcp_spending_reads_the_config_only_when_currency_is_absent(t *test
 	}
 
 	t.Run("currency absent, config unparseable", func(t *testing.T) {
-		home := newHome(t)
+		t.Parallel()
+		home := newTestHome(t)
 		populatedAnalysisStore(t, home)
 		writeConfig(t, home, unparseableConfig)
 		ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 		defer cancel()
 		var cliStdout, cliStderr bytes.Buffer
-		require.Equal(t, 1, runWith(ctx, []string{"spend"}, spendEnvAt(&cliStdout, &cliStderr, toolClock)))
+		require.Equal(t, 1, runWith(ctx, []string{"spend"}, spendEnvAtIn(home, &cliStdout, &cliStderr, toolClock)))
 		refusal := strings.TrimSuffix(strings.TrimPrefix(cliStderr.String(), "quarry: "), "\n")
-		peer := startClockedMCP(ctx, t)
+		peer := startClockedMCP(ctx, t, home)
 
 		result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "spending", Arguments: map[string]any{}})
 		require.NoError(t, err)
@@ -128,6 +133,7 @@ func Test_run_mcp_spending_reads_the_config_only_when_currency_is_absent(t *test
 }
 
 func Test_run_mcp_spending_refuses_a_bad_window_in_mcp_words(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		arguments map[string]any
@@ -161,11 +167,12 @@ func Test_run_mcp_spending_refuses_a_bad_window_in_mcp_words(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			populatedAnalysisStore(t, home)
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startClockedMCP(ctx, t)
+			peer := startClockedMCP(ctx, t, home)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "spending", Arguments: c.arguments})
 			require.NoError(t, err)
@@ -180,15 +187,17 @@ func Test_run_mcp_spending_refuses_a_bad_window_in_mcp_words(t *testing.T) {
 }
 
 func Test_run_mcp_spending_refuses_an_account_without_its_name_on_stderr(t *testing.T) {
+	t.Parallel()
 	refuseAccountKeepingItsNameOffStderr(t, "spending", spendingLogPrefix)
 }
 
 func Test_run_mcp_spending_words_its_warnings_with_the_tool_name(t *testing.T) {
-	home := newHome(t)
+	t.Parallel()
+	home := newTestHome(t)
 	populatedAnalysisStore(t, home)
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
-	peer := startClockedMCP(ctx, t)
+	peer := startClockedMCP(ctx, t, home)
 
 	result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{
 		Name: "spending", Arguments: map[string]any{"accounts": []string{"Linked", "Old Card", "US Chequing"}},
@@ -206,6 +215,7 @@ func Test_run_mcp_spending_words_its_warnings_with_the_tool_name(t *testing.T) {
 }
 
 func Test_tool_warning_mapping_rewrites_only_the_left_out_template(t *testing.T) {
+	t.Parallel()
 	cliWarnings := []string{
 		`account "Visa" uses linked account tracking in Quicken, so spend leaves it out, as Quicken's reports do`,
 		`account "spend" is not used in reports in Quicken, so spend leaves it out; to include it, turn on reports for it in Quicken's account settings, then run quarry sync`,
@@ -250,6 +260,7 @@ func decodeSpendingBody(t *testing.T, body string) document.Spending {
 }
 
 func Test_run_mcp_spending_cuts_a_list_over_500_rows_with_the_cap_warning(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: payeeStore(rowCap + 1), cliArgs: []string{"spend", "--by", "payee"},
 		tool: "spending", arguments: map[string]any{"by": "payee"},
@@ -266,6 +277,7 @@ func Test_run_mcp_spending_cuts_a_list_over_500_rows_with_the_cap_warning(t *tes
 }
 
 func Test_run_mcp_spending_leaves_a_list_of_500_rows_uncut_and_adds_no_cap_warning(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: payeeStore(rowCap), cliArgs: []string{"spend", "--by", "payee"},
 		tool: "spending", arguments: map[string]any{"by": "payee"},
@@ -285,6 +297,7 @@ const (
 )
 
 func Test_run_mcp_cash_flow_returns_the_cashflow_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		cliArgs   []string
@@ -314,6 +327,7 @@ func Test_run_mcp_cash_flow_returns_the_cashflow_json_document(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: populatedAnalysisStore, cliArgs: c.cliArgs, tool: "cash_flow", arguments: c.arguments,
 			})
@@ -325,6 +339,7 @@ func Test_run_mcp_cash_flow_returns_the_cashflow_json_document(t *testing.T) {
 }
 
 func Test_run_mcp_cash_flow_words_its_left_out_warnings_with_the_tool_name(t *testing.T) {
+	t.Parallel()
 	got := runBothSurfaces(t, toolDocumentRun{
 		store: populatedAnalysisStore, tool: "cash_flow",
 		cliArgs:   []string{"cashflow", "--account", "Linked", "--account", "Old Card"},
@@ -361,6 +376,7 @@ func seedSummaryFirstMonthStoreAt(t *testing.T, home string) {
 }
 
 func Test_run_mcp_monthly_summary_returns_the_summary_json_document(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name      string
 		store     func(t *testing.T, home string)
@@ -397,6 +413,7 @@ func Test_run_mcp_monthly_summary_returns_the_summary_json_document(t *testing.T
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, config: c.config, cliArgs: c.cliArgs, tool: "monthly_summary", arguments: c.arguments, now: summaryClock,
 			})
@@ -408,6 +425,7 @@ func Test_run_mcp_monthly_summary_returns_the_summary_json_document(t *testing.T
 }
 
 func Test_run_mcp_monthly_summary_words_the_tool_advice_not_the_flag(t *testing.T) {
+	t.Parallel()
 	predatesSeptember := func(t *testing.T, home string) {
 		t.Helper()
 		replaceStore(t, home, withSnapshotTaken(summaryRows(true), time.Date(2026, time.September, 28, 14, 2, 0, 0, time.UTC)))
@@ -444,6 +462,7 @@ func Test_run_mcp_monthly_summary_words_the_tool_advice_not_the_flag(t *testing.
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
 			got := runBothSurfaces(t, toolDocumentRun{
 				store: c.store, cliArgs: c.cliArgs, tool: "monthly_summary", arguments: c.arguments, now: summaryClock,
 			})
@@ -456,6 +475,7 @@ func Test_run_mcp_monthly_summary_words_the_tool_advice_not_the_flag(t *testing.
 }
 
 func Test_run_mcp_monthly_summary_refuses_a_month_in_mcp_words(t *testing.T) {
+	t.Parallel()
 	cases := []struct {
 		name  string
 		month string
@@ -473,11 +493,12 @@ func Test_run_mcp_monthly_summary_refuses_a_month_in_mcp_words(t *testing.T) {
 
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			home := newHome(t)
+			t.Parallel()
+			home := newTestHome(t)
 			seedSummaryStoreAt(t, home)
 			ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 			defer cancel()
-			peer := startMCPAt(ctx, t, summaryClock)
+			peer := startMCPAt(ctx, t, home, summaryClock)
 
 			result, err := peer.session.CallTool(ctx, &sdk.CallToolParams{Name: "monthly_summary", Arguments: map[string]any{"month": c.month}})
 			require.NoError(t, err)
