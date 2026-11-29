@@ -124,3 +124,24 @@ plugin agent speaks of a UI or a generated client, quarry's consumers are those 
   outcome the spec has no copy for (new refusal, exit code, hint) gets a scoped product-vision
   copy ruling before the developer implements it. A ruling that changes a shared format lists
   the earlier pins it affects, each filed as a `debt` issue.
+- **Backlog intake: one issue per risk, one line per nit.** The plugin drafts every deferred
+  MINOR and NIT as its own block in `ISSUES.md`. Before showing the drafts to the user, sort
+  each one and edit the file to match:
+  - **Own issue** — the behaviour can be wrong (wrong output, lost data, a hang, a crash, a
+    security gap) or only the owner can decide it (add the `decision` label). Keep the draft.
+  - **Rollup line** — everything else: test gaps and cleanups, refactors, comments. Delete the
+    draft and append one checklist line to the package's rollup issue, titled
+    `Clear the review NITs in <package>` (find it with `gh issue list --search`; open one with
+    that title, labels `debt` and `lane:direct`, when the package has none). A finding that
+    spans packages goes to `Clear the review NITs outside one package`. The line stands alone:
+    what to change, `file:line`, and the feature it came from.
+  - **Theme issue** — when three or more drafts of one round are the same kind of work in the
+    same files, file them as one issue with a checklist instead of rollup lines.
+
+  Tell the user how many drafts went each way when asking for the yes.
+- **Milestones are the ranking.** `Now` holds at most 10 open issues, `Next` is ranked work
+  after it, `Later` is kept but unscheduled. A new `debt` issue gets `Later` unless the user
+  says otherwise; a rollup is always `Later`. Features are ranked by the user only.
+- **Rollups are paid in passing.** A scenario or Direct-lane change that edits a package reads
+  that package's rollup first and clears the lines in the files it already touches, ticking
+  them in the same pull request. A rollup with every line ticked is closed.
