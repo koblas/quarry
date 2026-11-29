@@ -50,11 +50,15 @@ func signalContext(parent context.Context) (context.Context, context.CancelFunc)
 	return ctx, stop
 }
 
+// homeLookup finds the user's home directory: os.UserHomeDir in the process, a fixed
+// directory in tests, so no test has to set $HOME and each can run in parallel.
+type homeLookup func() (string, error)
+
 // newServerFactory returns cli.Execute's ServerFactory: a Server over the
-// resolved home, its store stamped with the version info resolves to.
-func newServerFactory(info *debug.BuildInfo, storeOpts ...duckstore.Option) cli.ServerFactory {
+// home lookup finds, its store stamped with the version info resolves to.
+func newServerFactory(info *debug.BuildInfo, lookup homeLookup, storeOpts ...duckstore.Option) cli.ServerFactory {
 	return func(ctx context.Context, opts ...snapshot.Option) (*snapshot.Server, error) {
-		home, err := resolveHome("sync")
+		home, err := resolveHome(lookup, "sync")
 		if err != nil {
 			return nil, err
 		}
@@ -88,11 +92,11 @@ func buildVersion(info *debug.BuildInfo) string {
 }
 
 // newReportFactory returns cli.Execute's ReportFactory: it resolves the home
-// directory and builds a report.Server over the store there, passing
+// directory through lookup and builds a report.Server over the store there, passing
 // storeOpts to it. It never creates the store or its directory.
-func newReportFactory(storeOpts ...duckstore.Option) cli.ReportFactory {
+func newReportFactory(lookup homeLookup, storeOpts ...duckstore.Option) cli.ReportFactory {
 	return func(_ context.Context, command string) (*report.Server, error) {
-		home, err := resolveHome(command)
+		home, err := resolveHome(lookup, command)
 		if err != nil {
 			return nil, err
 		}
@@ -104,9 +108,9 @@ func newReportFactory(storeOpts ...duckstore.Option) cli.ReportFactory {
 
 // newSnapshotsFactory returns cli.Execute's SnapshotsFactory: a Server over the snapshots
 // folder and the store's probe, with no importer, and a prune-mode Locker only prune acquires.
-func newSnapshotsFactory(storeOpts ...duckstore.Option) cli.SnapshotsFactory {
+func newSnapshotsFactory(lookup homeLookup, storeOpts ...duckstore.Option) cli.SnapshotsFactory {
 	return func(_ context.Context, command string) (*snapshot.Server, error) {
-		home, err := resolveHome(command)
+		home, err := resolveHome(lookup, command)
 		if err != nil {
 			return nil, err
 		}
@@ -122,10 +126,10 @@ func newSnapshotsFactory(storeOpts ...duckstore.Option) cli.SnapshotsFactory {
 }
 
 // newConfigLoader returns cli.Execute's ConfigLoader: it resolves the home
-// directory and loads the config file in quarry's store directory.
-func newConfigLoader() cli.ConfigLoader {
+// directory through lookup and loads the config file in quarry's store directory.
+func newConfigLoader(lookup homeLookup) cli.ConfigLoader {
 	return func(command string) (config.Config, error) {
-		home, err := resolveHome(command)
+		home, err := resolveHome(lookup, command)
 		if err != nil {
 			return config.Config{}, err
 		}
@@ -135,16 +139,17 @@ func newConfigLoader() cli.ConfigLoader {
 }
 
 // newMCPServe returns cli.Execute's MCPServeFunc: an MCP server reporting the module version,
-// reading the store through newReportFactory, then opts. It refuses without calling ready when $HOME is unset.
-func newMCPServe(info *debug.BuildInfo, opts ...mcp.Option) cli.MCPServeFunc {
+// reading the store through newReportFactory, then opts. It refuses without calling ready when lookup
+// finds no home ($HOME unset).
+func newMCPServe(info *debug.BuildInfo, lookup homeLookup, opts ...mcp.Option) cli.MCPServeFunc {
 	return func(ctx context.Context, stdin io.Reader, stdout, stderr io.Writer, ready func()) error {
-		if _, err := resolveHome("mcp"); err != nil {
+		if _, err := resolveHome(lookup, "mcp"); err != nil {
 			return err
 		}
 		srv := mcp.NewServer(append([]mcp.Option{
 			mcp.WithVersion(buildVersion(info)),
-			mcp.WithReport(mcp.ReportFactory(newReportFactory())),
-			mcp.WithConfig(mcp.ConfigLoader(newConfigLoader())),
+			mcp.WithReport(mcp.ReportFactory(newReportFactory(lookup))),
+			mcp.WithConfig(mcp.ConfigLoader(newConfigLoader(lookup))),
 		}, opts...)...)
 		// A broken stdout must surface as EPIPE from the write, not kill the process.
 		signal.Ignore(syscall.SIGPIPE)
@@ -171,11 +176,11 @@ func snapshotsDirUnder(home string) string {
 // errNoHome is the home-directory refusal's lead; resolveHome appends what to do.
 var errNoHome = errors.New("cannot find your home directory ($HOME is not set)")
 
-// resolveHome returns the user's home directory, or the refusal telling
+// resolveHome returns the home directory lookup finds, or the refusal telling
 // them to set HOME and run command again; os.UserHomeDir's own text varies
 // by platform.
-func resolveHome(command string) (string, error) {
-	home, err := os.UserHomeDir()
+func resolveHome(lookup homeLookup, command string) (string, error) {
+	home, err := lookup()
 	if err != nil {
 		return "", fmt.Errorf("%w; set HOME, then run quarry %s again", errNoHome, command)
 	}
@@ -185,22 +190,22 @@ func resolveHome(command string) (string, error) {
 // defaultEnv is the process's wiring: envFor this binary's build info, with the real rates source.
 func defaultEnv(stdout, stderr io.Writer) cli.Env {
 	info, _ := debug.ReadBuildInfo()
-	return envFor(info, stdout, stderr)
+	return envFor(info, os.UserHomeDir, stdout, stderr)
 }
 
 // envFor is the wiring for a binary built as info (nil when unknown): the real stdin, the given output
-// streams, and the factories over the default store, whose sync appends storeOpts.
-func envFor(info *debug.BuildInfo, stdout, stderr io.Writer, storeOpts ...duckstore.Option) cli.Env {
-	home, _ := os.UserHomeDir() // "" on error: claude's path then prints raw
+// streams, and the factories over the store under the home lookup finds, whose sync appends storeOpts.
+func envFor(info *debug.BuildInfo, lookup homeLookup, stdout, stderr io.Writer, storeOpts ...duckstore.Option) cli.Env {
+	home, _ := lookup() // "" on error: claude's path then prints raw
 	return cli.Env{
 		Stdin:        os.Stdin,
 		Stdout:       stdout,
 		Stderr:       stderr,
-		NewServer:    newServerFactory(info, storeOpts...),
-		NewReport:    newReportFactory(),
-		NewSnapshots: newSnapshotsFactory(),
-		LoadConfig:   newConfigLoader(),
-		ServeMCP:     newMCPServe(info),
+		NewServer:    newServerFactory(info, lookup, storeOpts...),
+		NewReport:    newReportFactory(lookup),
+		NewSnapshots: newSnapshotsFactory(lookup),
+		LoadConfig:   newConfigLoader(lookup),
+		ServeMCP:     newMCPServe(info, lookup),
 		RunTool:      toolrun.Run,
 		LookPath:     exec.LookPath,
 		Home:         home,

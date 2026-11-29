@@ -6,7 +6,10 @@ import (
 	"context"
 	"errors"
 	"io"
+	"os"
 	"os/exec"
+	"runtime/debug"
+	"testing"
 	"time"
 
 	"github.com/koblas/quarry/internal/cli"
@@ -34,10 +37,43 @@ const testHome = "/quarry-test-home-that-does-not-exist"
 // testQuarryBinary is the path testEnv reports for the running quarry, outside $TMPDIR.
 const testQuarryBinary = "/opt/quarry-test/bin/quarry"
 
-// testEnv is defaultEnv with its sync fetching through fixedRates and no way to find or start a child.
+// errHomeUnset is what homeAt("") fails with: os.UserHomeDir's error when $HOME is unset.
+var errHomeUnset = errors.New("$HOME is not defined")
+
+// homeAt is the homeLookup that always finds home, or fails as os.UserHomeDir does with $HOME unset
+// when home is "". A test passing it to the wiring needs no t.Setenv, so it can run in parallel.
+func homeAt(home string) homeLookup {
+	return func() (string, error) {
+		if home == "" {
+			return "", errHomeUnset
+		}
+		return home, nil
+	}
+}
+
+// newTestHome is a fresh temporary home directory for a test to pass to testEnvIn and the *In helpers.
+func newTestHome(tb testing.TB) string {
+	tb.Helper()
+	return tb.TempDir()
+}
+
+// testEnv is testEnvWith over the process's own $HOME. It is for the tests that must stay serial;
+// every other test uses testEnvIn.
 func testEnv(stdout, stderr io.Writer) cli.Env {
-	env := defaultEnv(stdout, stderr)
-	env.NewServer = newServerFactory(env.BuildInfo, fixedRates())
+	return testEnvWith(os.UserHomeDir, stdout, stderr)
+}
+
+// testEnvIn is the test wiring over home ("" for an unset $HOME): testEnvWith(homeAt(home)).
+func testEnvIn(home string, stdout, stderr io.Writer) cli.Env {
+	return testEnvWith(homeAt(home), stdout, stderr)
+}
+
+// testEnvWith is the process wiring over lookup, with its sync fetching through fixedRates and no
+// way to find or start a child.
+func testEnvWith(lookup homeLookup, stdout, stderr io.Writer) cli.Env {
+	info, _ := debug.ReadBuildInfo()
+	env := envFor(info, lookup, stdout, stderr)
+	env.NewServer = newServerFactory(env.BuildInfo, lookup, fixedRates())
 	env.RunTool = func(context.Context, string, ...string) ([]byte, []byte, int, error) {
 		return nil, nil, -1, errNoChildren
 	}
@@ -50,4 +86,9 @@ func testEnv(stdout, stderr io.Writer) cli.Env {
 // run is the command line over testEnv: what runProcess is over the real wiring.
 func run(ctx context.Context, args []string, stdout, stderr io.Writer) int {
 	return runWith(ctx, args, testEnv(stdout, stderr))
+}
+
+// runIn is run over testEnvIn(home).
+func runIn(ctx context.Context, home string, args []string, stdout, stderr io.Writer) int {
+	return runWith(ctx, args, testEnvIn(home, stdout, stderr))
 }

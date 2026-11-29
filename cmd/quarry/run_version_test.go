@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/json"
 	"io"
+	"os"
 	"path/filepath"
 	"runtime/debug"
 	"strings"
@@ -129,7 +130,7 @@ func Test_run_sync_records_the_resolved_version_in_the_store(t *testing.T) {
 	bundle := writeChequingBundle(t, filepath.Join(home, "Documents"), day(2026, time.March, 1))
 	var syncOut, syncErr bytes.Buffer
 
-	syncCode := runWith(t.Context(), []string{"sync", "--quicken", bundle.Dir}, envFor(dirtyDevelInfo(), &syncOut, &syncErr, fixedRates()))
+	syncCode := runWith(t.Context(), []string{"sync", "--quicken", bundle.Dir}, envFor(dirtyDevelInfo(), os.UserHomeDir, &syncOut, &syncErr, fixedRates()))
 
 	require.Equal(t, 0, syncCode, syncErr.String())
 	assert.Equal(t, "quarry_version\n"+dirtyDevelVersion+"\n", sqlCSV(t, "SELECT quarry_version FROM store_info"))

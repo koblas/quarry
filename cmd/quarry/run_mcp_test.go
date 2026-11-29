@@ -71,7 +71,7 @@ func Test_run_mcp_initialize_reports_the_resolved_version(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
 	defer cancel()
 	peer := startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = envFor(dirtyDevelInfo(), env.Stdout, env.Stderr).ServeMCP
+		env.ServeMCP = envFor(dirtyDevelInfo(), os.UserHomeDir, env.Stdout, env.Stderr).ServeMCP
 	})
 
 	serverInfo := peer.session.InitializeResult().ServerInfo
@@ -85,7 +85,7 @@ func Test_newMCPServe_refuses_without_a_home_before_reporting_ready(t *testing.T
 	t.Setenv("HOME", "")
 	var ready bool
 
-	err := newMCPServe(nil)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
+	err := newMCPServe(nil, os.UserHomeDir)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
 
 	require.ErrorIs(t, err, errNoHome)
 	require.EqualError(t, err, "cannot find your home directory ($HOME is not set); set HOME, then run quarry mcp again")
@@ -96,7 +96,7 @@ func Test_newMCPServe_reports_ready_once_it_is_serving(t *testing.T) {
 	t.Setenv("HOME", t.TempDir())
 	var ready bool
 
-	err := newMCPServe(nil)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
+	err := newMCPServe(nil, os.UserHomeDir)(t.Context(), bytes.NewReader(nil), io.Discard, io.Discard, func() { ready = true })
 
 	require.NoError(t, err)
 	assert.True(t, ready)
@@ -139,7 +139,7 @@ func Test_newMCPServe_reports_the_build_infos_module_version(t *testing.T) {
 			serverStdin, toServer := io.Pipe()
 			serverStdout, fromServer := io.Pipe()
 			go func() {
-				_ = newMCPServe(c.info)(ctx, serverStdin, fromServer, io.Discard, func() {})
+				_ = newMCPServe(c.info, os.UserHomeDir)(ctx, serverStdin, fromServer, io.Discard, func() {})
 				_ = fromServer.Close()
 			}()
 
@@ -332,7 +332,7 @@ func Test_run_mcp_cancelled_query_is_interrupted_quietly(t *testing.T) {
 	peer := startMCP(ctx, t, func(env *cli.Env) {
 		env.Stdin = io.TeeReader(env.Stdin, &requests)
 		env.Stdout = io.MultiWriter(env.Stdout, &responses)
-		env.ServeMCP = newMCPServe(nil, mcp.WithReport(queries.factory(home)))
+		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithReport(queries.factory(home)))
 	})
 	slowCtx, cancelSlow := context.WithCancel(ctx)
 	defer cancelSlow()
@@ -427,7 +427,7 @@ func Test_run_mcp_query_stops_at_its_deadline(t *testing.T) {
 	defer cancel()
 	queries := newQueryRecorder()
 	peer := startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = newMCPServe(nil, mcp.WithTimeout(timeout), mcp.WithReport(queries.factory(home)))
+		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithTimeout(timeout), mcp.WithReport(queries.factory(home)))
 	})
 
 	started := time.Now()
@@ -1092,7 +1092,7 @@ func startClockedMCP(ctx context.Context, t *testing.T) *mcpPeer {
 func startMCPAt(ctx context.Context, t *testing.T, now time.Time) *mcpPeer {
 	t.Helper()
 	return startMCP(ctx, t, func(env *cli.Env) {
-		env.ServeMCP = newMCPServe(nil, mcp.WithClock(func() time.Time { return now }))
+		env.ServeMCP = newMCPServe(nil, os.UserHomeDir, mcp.WithClock(func() time.Time { return now }))
 	})
 }
 

@@ -208,7 +208,7 @@ func Test_run_status_refuses_a_store_removed_while_it_opens(t *testing.T) {
 	syncAccountsFixture(t, home)
 	var stdout, stderr bytes.Buffer
 	env := testEnv(&stdout, &stderr)
-	env.NewReport = newReportFactory(removingOpener(t))
+	env.NewReport = newReportFactory(os.UserHomeDir, removingOpener(t))
 
 	exitCode := runWith(context.Background(), []string{"status"}, env)
 

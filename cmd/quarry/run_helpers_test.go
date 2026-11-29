@@ -30,6 +30,13 @@ func syncBundle(t *testing.T, bundle v9fixture.Bundle) {
 	require.Equal(t, 0, run(context.Background(), []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr), stderr.String())
 }
 
+// syncBundleIn runs sync on bundle under home, failing t unless it succeeds.
+func syncBundleIn(t *testing.T, home string, bundle v9fixture.Bundle) {
+	t.Helper()
+	var stdout, stderr bytes.Buffer
+	require.Equal(t, 0, runIn(t.Context(), home, []string{"sync", "--quicken", bundle.Dir}, &stdout, &stderr), stderr.String())
+}
+
 // onlyFileWithSuffix fails the test unless exactly one entry in dir ends in
 // suffix, returning its full path.
 func onlyFileWithSuffix(t *testing.T, dir, suffix string) string {
@@ -91,6 +98,18 @@ func spendEnv(stdout, stderr *bytes.Buffer) cli.Env {
 // spendEnvAt is spendEnv with the clock at now.
 func spendEnvAt(stdout, stderr *bytes.Buffer, now time.Time) cli.Env {
 	e := testEnv(stdout, stderr)
+	e.Now = func() time.Time { return now }
+	return e
+}
+
+// spendEnvIn is spendEnv over testEnvIn(home).
+func spendEnvIn(home string, stdout, stderr *bytes.Buffer) cli.Env {
+	return spendEnvAtIn(home, stdout, stderr, time.Date(2026, 9, 29, 12, 0, 0, 0, time.UTC))
+}
+
+// spendEnvAtIn is spendEnvAt over testEnvIn(home).
+func spendEnvAtIn(home string, stdout, stderr *bytes.Buffer, now time.Time) cli.Env {
+	e := testEnvIn(home, stdout, stderr)
 	e.Now = func() time.Time { return now }
 	return e
 }
@@ -242,13 +261,25 @@ type mcpPeer struct {
 // startMCP runs quarry mcp over pipes, lets tweak adjust its Env, and connects a client.
 func startMCP(ctx context.Context, t *testing.T, tweak func(*cli.Env)) *mcpPeer {
 	t.Helper()
+	return startMCPWith(ctx, t, os.UserHomeDir, tweak)
+}
+
+// startMCPIn is startMCP over home ("" for an unset $HOME).
+func startMCPIn(ctx context.Context, t *testing.T, home string, tweak func(*cli.Env)) *mcpPeer {
+	t.Helper()
+	return startMCPWith(ctx, t, homeAt(home), tweak)
+}
+
+// startMCPWith is startMCP over the wiring testEnvWith(lookup) builds.
+func startMCPWith(ctx context.Context, t *testing.T, lookup homeLookup, tweak func(*cli.Env)) *mcpPeer {
+	t.Helper()
 	serverStdin, toServer := io.Pipe()
 	serverStdout, fromServer := io.Pipe()
 	peer := &mcpPeer{stdout: &bytes.Buffer{}, stderr: &bytes.Buffer{}}
 	exit := make(chan int, 1)
 	peer.exit = exit
 	go func() {
-		env := testEnv(io.MultiWriter(fromServer, peer.stdout), peer.stderr)
+		env := testEnvWith(lookup, io.MultiWriter(fromServer, peer.stdout), peer.stderr)
 		env.Stdin = serverStdin
 		tweak(&env)
 		exit <- runWith(ctx, []string{"mcp"}, env)
@@ -323,6 +354,23 @@ func newStatusPeer(t *testing.T, seed func(t *testing.T, home string)) (context.
 	t.Setenv("HOME", home)
 	seed(t, home)
 	return startStatusPeer(t)
+}
+
+// newStatusPeerIn makes a fresh home, lets seed build the store under it, and connects a client to
+// quarry mcp over it.
+func newStatusPeerIn(t *testing.T, seed func(t *testing.T, home string)) (context.Context, *mcpPeer) {
+	t.Helper()
+	home := newTestHome(t)
+	seed(t, home)
+	return startStatusPeerIn(t, home)
+}
+
+// startStatusPeerIn connects a client to quarry mcp over home.
+func startStatusPeerIn(t *testing.T, home string) (context.Context, *mcpPeer) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(t.Context(), mcpTestDeadline)
+	t.Cleanup(cancel)
+	return ctx, startMCPIn(ctx, t, home, func(*cli.Env) {})
 }
 
 // startStatusPeer connects a client to quarry mcp over the HOME the test already set.
@@ -439,6 +487,24 @@ func newHome(tb testing.TB) string {
 func runCapture(ctx context.Context, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
 	var stdout, stderr bytes.Buffer
 	return run(ctx, args, &stdout, &stderr), &stdout, &stderr
+}
+
+// runCaptureIn is runCapture over testEnvIn(home).
+func runCaptureIn(ctx context.Context, home string, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	return runIn(ctx, home, args, &stdout, &stderr), &stdout, &stderr
+}
+
+// runSpendCaptureIn is runSpendCapture over testEnvIn(home).
+func runSpendCaptureIn(ctx context.Context, home string, args []string) (int, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	return runWith(ctx, args, spendEnvIn(home, &stdout, &stderr)), &stdout, &stderr
+}
+
+// runSpendCaptureAtIn is runSpendCaptureAt over testEnvIn(home).
+func runSpendCaptureAtIn(ctx context.Context, home string, args []string, now time.Time) (int, *bytes.Buffer, *bytes.Buffer) {
+	var stdout, stderr bytes.Buffer
+	return runWith(ctx, args, spendEnvAtIn(home, &stdout, &stderr, now)), &stdout, &stderr
 }
 
 // runSpendCapture is runCapture over spendEnv's clock.
