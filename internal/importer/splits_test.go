@@ -295,6 +295,19 @@ func Test_import_reads_the_join_table_as_written_when_the_resolver_cannot_rename
 	}
 }
 
+func Test_import_reads_the_join_table_as_written_when_the_entity_resolver_is_nil(t *testing.T) {
+	t.Parallel()
+	b := v9fixture.NewBuilder()
+	want := taggedSplit(b)
+	fake := &fakeStore{}
+
+	_, err := importer.NewServer(importer.WithStore(fake), importer.WithEntityResolver(nil)).
+		Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)})
+
+	require.NoError(t, err)
+	assert.Equal(t, []store.SplitTag{want}, fake.Rows.SplitTags)
+}
+
 func Test_import_reads_split_tags_literally_when_cashflowtransactionentry_is_absent(t *testing.T) {
 	t.Parallel()
 	b := v9fixture.NewBuilder().WithoutEntity("CashFlowTransactionEntry")

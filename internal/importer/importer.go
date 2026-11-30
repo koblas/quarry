@@ -36,9 +36,13 @@ func WithSourceOpener(open SourceOpener) Option {
 type EntityResolver func(name string, entities map[string][]int64) (resolved string, ok bool)
 
 // WithEntityResolver sets the EntityResolver Import renames entity-numbered table and column names through;
-// unset, every name is read as written.
+// unset or nil, every name is read as written.
 func WithEntityResolver(resolve EntityResolver) Option {
-	return func(srv *Server) { srv.resolve = resolve }
+	return func(srv *Server) {
+		if resolve != nil {
+			srv.resolve = resolve
+		}
+	}
 }
 
 // NewServer builds a Server from opts, defaulting SourceOpener to a
