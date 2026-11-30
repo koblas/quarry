@@ -71,127 +71,182 @@ func (srv *Server) Import(ctx context.Context, snap store.SnapshotRef) (store.Re
 	}
 	defer func() { _ = src.Close() }()
 
+	m, err := srv.mapSnapshot(ctx, src)
+	if err != nil {
+		return store.Result{}, err
+	}
+	checked, err := srv.checkRows(ctx, m)
+	if err != nil {
+		return store.Result{}, err
+	}
+	if checked.validation.Failed() {
+		return store.Result{Built: false, Counts: checked.counts, Validation: checked.validation}, store.ErrValidationFailed
+	}
+	return srv.writeStore(ctx, startedAt, snap, checked)
+}
+
+// snapshotMapping is the rows mapped from one snapshot so far, with what later mapping steps and the checks need
+// beside them.
+type snapshotMapping struct {
+	src  Source
+	ents map[string]int64
+	off  *offenders
+	rows store.Rows
+
+	statements                                                      map[string]parsedStatement
+	accountRefs                                                     map[int64]accountRef
+	txnRefs                                                         map[int64]txnRef
+	securityRefs                                                    map[int64]store.Security
+	existingCategories, uncategorized, existingTags, existingPayees map[int64]bool
+	cashRows                                                        []store.Transaction
+	links                                                           []transferLink
+	hasLot                                                          bool
+}
+
+// mapSnapshot maps every entity of src, returning the first refusal before any check runs.
+func (srv *Server) mapSnapshot(ctx context.Context, src Source) (*snapshotMapping, error) {
 	resolved, err := resolveEntities(ctx, src)
 	if err != nil {
-		return store.Result{}, err
+		return nil, err
 	}
-	entities := resolved.ents
+	m := &snapshotMapping{src: src, ents: resolved.ents, off: &offenders{}}
+	if err := m.mapCashEntities(ctx); err != nil {
+		return nil, err
+	}
+	if err := m.mapInvestmentEntities(ctx); err != nil {
+		return nil, err
+	}
+	if err := m.mapSplitEntities(ctx, srv.splitTagsQuery(resolved.listed)); err != nil {
+		return nil, err
+	}
+	requireLots(m.hasLot, m.rows.InvestmentTransactions, m.off)
+	if err := m.off.firstError(); err != nil {
+		return nil, err
+	}
+	return m, nil
+}
 
-	off := &offenders{}
+// mapCashEntities maps accounts, their newest statements, categories, tags, payees and register transactions.
+func (m *snapshotMapping) mapCashEntities(ctx context.Context) error {
+	var err error
+	if m.rows.Accounts, m.accountRefs, err = mapAccounts(ctx, m.src, m.off); err != nil {
+		return err
+	}
+	if m.statements, err = newestStatements(ctx, m.src, m.accountRefs, m.off); err != nil {
+		return err
+	}
+	if m.rows.Categories, m.existingCategories, m.uncategorized, err = mapCategories(ctx, m.src, m.ents["CategoryTag"], m.off); err != nil {
+		return err
+	}
+	if m.rows.Tags, m.existingTags, err = mapTags(ctx, m.src, m.ents["UserTag"]); err != nil {
+		return err
+	}
+	if m.rows.Payees, m.existingPayees, err = mapPayees(ctx, m.src); err != nil {
+		return err
+	}
+	m.rows.Transactions, m.txnRefs, err = mapTransactions(ctx, m.src, m.ents["CashFlowTransaction"], m.accountRefs, m.existingPayees, m.off)
+	return err
+}
 
-	accounts, accountRefs, err := mapAccounts(ctx, src, off)
-	if err != nil {
-		return store.Result{}, err
+// mapInvestmentEntities maps securities, prices, lots and investment transactions, adding the investment cash rows
+// to the transactions.
+func (m *snapshotMapping) mapInvestmentEntities(ctx context.Context) error {
+	var err error
+	securityEnt, hasSecurity := m.ents[securityEntity]
+	if m.rows.Securities, m.securityRefs, err = mapSecurities(ctx, m.src, securityEnt, hasSecurity, m.off); err != nil {
+		return err
 	}
-	statements, err := newestStatements(ctx, src, accountRefs, off)
-	if err != nil {
-		return store.Result{}, err
+	quoteEnt, hasQuote := m.ents[securityQuoteEntity]
+	if m.rows.Prices, err = mapPrices(ctx, m.src, quoteEnt, hasQuote, m.securityRefs, m.off); err != nil {
+		return err
 	}
-	categories, existingCategories, uncategorized, err := mapCategories(ctx, src, entities["CategoryTag"], off)
+	positionEnt, hasPosition := m.ents[positionEntity]
+	positions, err := mapPositions(ctx, m.src, positionEnt, hasPosition, m.accountRefs)
 	if err != nil {
-		return store.Result{}, err
+		return err
 	}
-	tags, existingTags, err := mapTags(ctx, src, entities["UserTag"])
-	if err != nil {
-		return store.Result{}, err
+	lotEnt, hasLot := m.ents[lotEntity]
+	m.hasLot = hasLot
+	if m.rows.QuickenShares, err = mapLots(ctx, m.src, lotEnt, hasLot, positions, m.accountRefs, m.securityRefs, m.off); err != nil {
+		return err
 	}
-	payees, existingPayees, err := mapPayees(ctx, src)
-	if err != nil {
-		return store.Result{}, err
-	}
-	investmentEnt, hasInvestment := entities[investmentEntity]
-	transactions, txnRefs, err := mapTransactions(
-		ctx, src, entities["CashFlowTransaction"], accountRefs, existingPayees, off)
-	if err != nil {
-		return store.Result{}, err
-	}
-
-	securityEnt, hasSecurity := entities[securityEntity]
-	securities, securityRefs, err := mapSecurities(ctx, src, securityEnt, hasSecurity, off)
-	if err != nil {
-		return store.Result{}, err
-	}
-	quoteEnt, hasQuote := entities[securityQuoteEntity]
-	prices, err := mapPrices(ctx, src, quoteEnt, hasQuote, securityRefs, off)
-	if err != nil {
-		return store.Result{}, err
-	}
-
-	positionEnt, hasPosition := entities[positionEntity]
-	positions, err := mapPositions(ctx, src, positionEnt, hasPosition, accountRefs)
-	if err != nil {
-		return store.Result{}, err
-	}
-	lotEnt, hasLot := entities[lotEntity]
-	quickenShares, err := mapLots(ctx, src, lotEnt, hasLot, positions, accountRefs, securityRefs, off)
-	if err != nil {
-		return store.Result{}, err
-	}
+	investmentEnt, hasInvestment := m.ents[investmentEntity]
 	investments, cashRows, cashRefs, err := mapInvestmentTransactions(
-		ctx, src, investmentEnt, hasInvestment, accountRefs, positions, securityRefs, off)
+		ctx, m.src, investmentEnt, hasInvestment, m.accountRefs, positions, m.securityRefs, m.off)
 	if err != nil {
-		return store.Result{}, err
+		return err
 	}
-	transactions = append(transactions, cashRows...)
-	maps.Copy(txnRefs, cashRefs)
+	m.rows.InvestmentTransactions, m.cashRows = investments, cashRows
+	m.rows.Transactions = append(m.rows.Transactions, cashRows...)
+	maps.Copy(m.txnRefs, cashRefs)
+	return nil
+}
 
-	refs := newCategoryRefs(existingCategories)
-	splits, links, splitIDs, err := mapSplits(ctx, src, txnRefs, existingCategories, uncategorized, refs, off)
+// mapSplitEntities maps the splits of every mapped transaction, the categories referenced anywhere, and the split
+// tags read through splitTagsQuery.
+func (m *snapshotMapping) mapSplitEntities(ctx context.Context, splitTagsQuery string) error {
+	refs := newCategoryRefs(m.existingCategories)
+	splits, links, splitIDs, err := mapSplits(ctx, m.src, m.txnRefs, m.existingCategories, m.uncategorized, refs, m.off)
 	if err != nil {
-		return store.Result{}, err
+		return err
 	}
-	splits, links = addEntrylessSplits(cashRows, splits, links)
-	if err := readCategoryRefs(ctx, src, refs); err != nil {
-		return store.Result{}, err
+	m.rows.Splits, m.links = addEntrylessSplits(m.cashRows, splits, links)
+	if err := readCategoryRefs(ctx, m.src, refs); err != nil {
+		return err
 	}
-	splitTags, err := mapSplitTags(ctx, src, srv.splitTagsQuery(resolved.listed), splitIDs, existingTags)
-	if err != nil {
-		return store.Result{}, err
-	}
-	requireLots(hasLot, investments, off)
+	m.rows.ReferencedCategoryIDs = refs.ids()
+	m.rows.SplitTags, err = mapSplitTags(ctx, m.src, splitTagsQuery, splitIDs, m.existingTags)
+	return err
+}
 
-	if err := off.firstError(); err != nil {
-		return store.Result{}, err
-	}
+// checkedRows is a mapping's rows with transfers paired, their counts and the validation the store write depends on.
+type checkedRows struct {
+	rows       store.Rows
+	counts     store.Counts
+	validation store.Validation
+}
 
-	transfers, transferCheck := pairTransfers(splits, links, transactions, accounts)
+// checkRows pairs m's transfers and runs the balance, split-sum, transfer and share-count checks on its rows.
+func (srv *Server) checkRows(ctx context.Context, m *snapshotMapping) (checkedRows, error) {
+	rows := m.rows
+	transfers, transferCheck := pairTransfers(rows.Splits, m.links, rows.Transactions, rows.Accounts)
 	if err := checkTransferTotals(transfers, transferCheck); err != nil {
 		// uncovered: pairTransfers (transfers.go) has three rows appends (name-form leg, unmatched numeric link, paired legs), each with one OneSided append or one Paired++, so counts equal rows
-		return store.Result{}, err
+		return checkedRows{}, err
 	}
+	rows.Transfers = transfers
 
-	rows := store.Rows{
-		Accounts: accounts, Categories: categories, Payees: payees, Tags: tags,
-		Transactions: transactions, Splits: splits, SplitTags: splitTags, Transfers: transfers,
-		Securities: securities, Prices: prices, InvestmentTransactions: investments, ReferencedCategoryIDs: refs.ids(),
-		QuickenShares: quickenShares,
-	}
-	counts := store.Counts{
-		Accounts: len(accounts), Categories: len(categories), Payees: len(payees), Tags: len(tags),
-		Transactions: len(transactions), Splits: len(splits), SplitTags: len(splitTags), Transfers: len(transfers),
-		Securities: len(securities), Prices: len(prices), InvestmentTransactions: len(investments),
-	}
-
-	validation := validate(rows, statements, transferCheck)
+	validation := validate(rows, m.statements, transferCheck)
 	shares, err := srv.store.CheckShares(ctx, rows)
 	if err != nil {
-		return store.Result{}, fmt.Errorf("check share counts: %w", err)
+		return checkedRows{}, fmt.Errorf("check share counts: %w", err)
 	}
 	shares.Mismatched = describeShareMismatches(rows, shares.Mismatched)
 	validation.Shares = shares
-	if validation.Failed() {
-		return store.Result{Built: false, Counts: counts, Validation: validation}, store.ErrValidationFailed
-	}
+	return checkedRows{rows: rows, counts: countRows(rows), validation: validation}, nil
+}
 
-	rows.ImportRuns = []store.ImportRun{newImportRun(startedAt, snap, counts, validation)}
+// countRows counts each kind of row the import run records.
+func countRows(rows store.Rows) store.Counts {
+	return store.Counts{
+		Accounts: len(rows.Accounts), Categories: len(rows.Categories), Payees: len(rows.Payees), Tags: len(rows.Tags),
+		Transactions: len(rows.Transactions), Splits: len(rows.Splits), SplitTags: len(rows.SplitTags), Transfers: len(rows.Transfers),
+		Securities: len(rows.Securities), Prices: len(rows.Prices), InvestmentTransactions: len(rows.InvestmentTransactions),
+	}
+}
+
+// writeStore replaces the store with checked's rows and one import run describing the build.
+func (srv *Server) writeStore(ctx context.Context, startedAt time.Time, snap store.SnapshotRef, checked checkedRows) (store.Result, error) {
+	rows := checked.rows
+	rows.ImportRuns = []store.ImportRun{newImportRun(startedAt, snap, checked.counts, checked.validation)}
 	replaced, err := srv.store.Replace(ctx, rows)
 	if err != nil {
 		return store.Result{}, fmt.Errorf("replace store: %w", err)
 	}
 
 	return store.Result{
-		Path: replaced.Path, Built: true, Counts: counts, Validation: validation, Accounts: accounts,
-		Investments:  store.Investments{Securities: securities, Transactions: investments},
+		Path: replaced.Path, Built: true, Counts: checked.counts, Validation: checked.validation, Accounts: rows.Accounts,
+		Investments:  store.Investments{Securities: rows.Securities, Transactions: rows.InvestmentTransactions},
 		HistoryFault: replaced.HistoryFault, Findings: replaced.Findings, FindingStates: replaced.FindingStates, FindingsCarried: replaced.FindingsCarried,
 		FindingsFault: replaced.FindingsFault, StoreUnreadable: replaced.StoreUnreadable, Rates: replaced.Rates,
 		RatesFault: replaced.RatesFault,
