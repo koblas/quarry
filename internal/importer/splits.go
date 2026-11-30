@@ -26,66 +26,88 @@ func mapSplits(
 	ids := make(map[int64]string)
 
 	err := src.QueryRows(ctx, entriesQuery, nil, func(scan func(dest ...any) error) error {
-		var pk int64
-		var parent sql.NullInt64
-		var amtType string
-		var amtText sql.NullString
-		var category sql.NullInt64
-		var note sql.NullString
-		var quickenID sql.NullInt64
-		var transfer sql.NullString
-		if err := scan(&pk, &parent, &amtType, &amtText, &category, &note, &quickenID, &transfer); err != nil {
+		r, err := scanEntry(scan)
+		if err != nil {
 			return err
 		}
-
-		if !parent.Valid {
-			refs.add(category)
+		if !r.parent.Valid {
+			refs.add(r.category)
 			return nil
 		}
-		txn, ok := txns[parent.Int64]
+		txn, ok := txns[r.parent.Int64]
 		if !ok {
-			refs.add(category)
+			refs.add(r.category)
 			return nil
 		}
-		dateStr := txn.Date.Format(dateLayout)
-
-		if amtType == "null" {
-			off.add(offender{class: classMissingValue, reason: reasonSplitNoAmount(dateStr, txn.AccountName), dated: true, date: txn.Date, account: txn.AccountName, sourceID: pk})
+		cents, ok := splitAmount(r, txn, off)
+		if !ok {
 			return nil
 		}
-		cents, fault := parseMoney(amtType, amtText.String)
-		switch fault {
-		case moneyNotANumber:
-			off.add(offender{class: classNotANumber, reason: reasonSplitNotANumber(dateStr, txn.AccountName), dated: true, date: txn.Date, account: txn.AccountName, sourceID: pk})
-			return nil
-		case moneyPrecision:
-			off.add(offender{class: classSplitPrecision, reason: reasonSplitPrecision(dateStr, txn.AccountName, amtText.String), dated: true, date: txn.Date, account: txn.AccountName, sourceID: pk})
-			return nil
-		case moneyTooLarge:
-			off.add(offender{class: classTooLarge, reason: reasonSplitTooLarge(dateStr, txn.AccountName, amtText.String), dated: true, date: txn.Date, account: txn.AccountName, sourceID: pk})
-			return nil
-		case moneyOK:
-		}
-
-		id := fmt.Sprintf("split-%d", pk)
-		split := store.Split{ID: id, SourceID: pk, TransactionID: txn.ID, Amount: cents}
-		if category.Valid && existingCategories[category.Int64] && !uncategorized[category.Int64] {
-			cid := fmt.Sprintf("cat-%d", category.Int64)
-			split.CategoryID = &cid
-		}
-		if note.Valid && note.String != "" {
-			memo := note.String
-			split.Memo = &memo
-		}
+		split := newSplit(r, txn, cents, existingCategories, uncategorized)
 		rows = append(rows, split)
-		links = append(links, transferLink{quickenID: quickenID, link: transfer.String}) // links[i] belongs to rows[i]
-		ids[pk] = id
+		links = append(links, transferLink{quickenID: r.quickenID, link: r.transfer.String}) // links[i] belongs to rows[i]
+		ids[r.pk] = split.ID
 		return nil
 	})
 	if err != nil {
 		return nil, nil, nil, fmt.Errorf("read splits: %w", err)
 	}
 	return rows, links, ids, nil
+}
+
+// rawEntry is one ZCASHFLOWTRANSACTIONENTRY row as entriesQuery reads it, before mapping.
+type rawEntry struct {
+	pk                  int64
+	parent              sql.NullInt64
+	amtType             string
+	amtText             sql.NullString
+	category, quickenID sql.NullInt64
+	note, transfer      sql.NullString
+}
+
+// scanEntry reads one entriesQuery row.
+func scanEntry(scan func(dest ...any) error) (rawEntry, error) {
+	var r rawEntry
+	err := scan(&r.pk, &r.parent, &r.amtType, &r.amtText, &r.category, &r.note, &r.quickenID, &r.transfer)
+	return r, err
+}
+
+// splitAmount returns r's amount in cents, or adds r to off and returns false when it is missing, not a number,
+// beyond the snap tolerance or too large.
+func splitAmount(r rawEntry, txn txnRef, off *offenders) (int64, bool) {
+	dateStr := txn.Date.Format(dateLayout)
+	if r.amtType == "null" {
+		off.add(offender{class: classMissingValue, reason: reasonSplitNoAmount(dateStr, txn.AccountName), dated: true, date: txn.Date, account: txn.AccountName, sourceID: r.pk})
+		return 0, false
+	}
+	cents, fault := parseMoney(r.amtType, r.amtText.String)
+	switch fault {
+	case moneyNotANumber:
+		off.add(offender{class: classNotANumber, reason: reasonSplitNotANumber(dateStr, txn.AccountName), dated: true, date: txn.Date, account: txn.AccountName, sourceID: r.pk})
+		return 0, false
+	case moneyPrecision:
+		off.add(offender{class: classSplitPrecision, reason: reasonSplitPrecision(dateStr, txn.AccountName, r.amtText.String), dated: true, date: txn.Date, account: txn.AccountName, sourceID: r.pk})
+		return 0, false
+	case moneyTooLarge:
+		off.add(offender{class: classTooLarge, reason: reasonSplitTooLarge(dateStr, txn.AccountName, r.amtText.String), dated: true, date: txn.Date, account: txn.AccountName, sourceID: r.pk})
+		return 0, false
+	case moneyOK:
+	}
+	return cents, true
+}
+
+// newSplit builds the split of txn for r, its category kept only when it exists and is not the uncategorized one.
+func newSplit(r rawEntry, txn txnRef, cents int64, existingCategories, uncategorized map[int64]bool) store.Split {
+	split := store.Split{ID: fmt.Sprintf("split-%d", r.pk), SourceID: r.pk, TransactionID: txn.ID, Amount: cents}
+	if r.category.Valid && existingCategories[r.category.Int64] && !uncategorized[r.category.Int64] {
+		cid := fmt.Sprintf("cat-%d", r.category.Int64)
+		split.CategoryID = &cid
+	}
+	if r.note.Valid && r.note.String != "" {
+		memo := r.note.String
+		split.Memo = &memo
+	}
+	return split
 }
 
 // entrylessSplitIDFormat is the id of an entry-less investment cash row's split, from its source Z_PK.
