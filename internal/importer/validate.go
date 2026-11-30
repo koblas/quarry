@@ -22,23 +22,28 @@ func validate(rows store.Rows, statements map[string]parsedStatement, transfers 
 	}
 }
 
-// rowIndex looks up the accounts, payee names and transactions a check
-// reports on, by quarry id.
+// rowIndex looks up the accounts, securities, payee names and transactions a
+// check reports on, by quarry id.
 type rowIndex struct {
 	accounts     map[string]store.Account
+	securities   map[string]store.Security
 	payees       map[string]string
 	transactions map[string]store.Transaction
 }
 
-// newRowIndex indexes rows' accounts, payees and transactions by id.
+// newRowIndex indexes rows' accounts, securities, payees and transactions by id.
 func newRowIndex(rows store.Rows) rowIndex {
 	ix := rowIndex{
 		accounts:     make(map[string]store.Account, len(rows.Accounts)),
+		securities:   make(map[string]store.Security, len(rows.Securities)),
 		payees:       make(map[string]string, len(rows.Payees)),
 		transactions: make(map[string]store.Transaction, len(rows.Transactions)),
 	}
 	for _, a := range rows.Accounts {
 		ix.accounts[a.ID] = a
+	}
+	for _, sec := range rows.Securities {
+		ix.securities[sec.ID] = sec
 	}
 	for _, p := range rows.Payees {
 		ix.payees[p.ID] = p.Name
@@ -183,19 +188,11 @@ func checkSplits(ix rowIndex, rows store.Rows) store.SplitCheck {
 // describeShareMismatches fills each holding's display fields and Difference, then
 // sorts by account name, account source id, security name, security source id.
 func describeShareMismatches(rows store.Rows, mismatched []store.ShareMismatch) []store.ShareMismatch {
-	accounts := make(map[string]store.Account, len(rows.Accounts))
-	for _, a := range rows.Accounts {
-		accounts[a.ID] = a
-	}
-	securities := make(map[string]store.Security, len(rows.Securities))
-	for _, s := range rows.Securities {
-		securities[s.ID] = s
-	}
-
+	ix := newRowIndex(rows)
 	out := slices.Clone(mismatched)
 	for i := range out {
 		m := &out[i]
-		acct, sec := accounts[m.AccountID], securities[m.SecurityID]
+		acct, sec := ix.accounts[m.AccountID], ix.securities[m.SecurityID]
 		m.Account, m.Currency, m.Closed, m.Active, m.AccountSourceID = acct.Name, acct.Currency, acct.Closed, acct.Active, acct.SourceID
 		m.Security, m.Ticker, m.SecuritySourceID = sec.Name, sec.Ticker, sec.SourceID
 		m.Difference = saturatingSub(m.Quarry, m.Quicken)
@@ -211,7 +208,9 @@ func describeShareMismatches(rows store.Rows, mismatched []store.ShareMismatch) 
 	return out
 }
 
-// saturatingSub returns a - b, clamped to the int64 range instead of wrapping.
+// saturatingSub returns a - b, clamped to the int64 range instead of wrapping. The clamp needs no marker:
+// every share value is under 1e18 millionths (unscaledBound), so only a sum of many reaches it, and the
+// mismatch row shows Quarry and Quicken beside Difference.
 func saturatingSub(a, b int64) int64 {
 	switch {
 	case b > 0 && a < math.MinInt64+b:
