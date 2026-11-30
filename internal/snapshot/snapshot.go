@@ -71,9 +71,14 @@ func WithReference(label string, schema sqlschema.Schema) Option {
 // each Z_NAME of the file's Z_PRIMARYKEY and its Z_ENT numbers; ok is false when it cannot.
 type EntityResolver func(name string, entities map[string][]int64) (resolved string, ok bool)
 
-// WithEntityResolver sets the EntityResolver the schema comparison renames reference names through.
+// WithEntityResolver sets the EntityResolver the schema comparison renames reference names through;
+// unset or nil, every name is compared as written.
 func WithEntityResolver(resolver EntityResolver) Option {
-	return func(s *Server) { s.resolver = resolver }
+	return func(s *Server) {
+		if resolver != nil {
+			s.resolver = resolver
+		}
+	}
 }
 
 // WithSource overrides the Source Sync opens the bundle with. Production

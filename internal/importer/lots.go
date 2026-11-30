@@ -90,16 +90,14 @@ func lotUnits(units numberColumn, pk int64, security, account string, off *offen
 	}
 	text := units.text.String
 	millionths, fault := parseShares(units.typ, text)
-	switch fault {
-	case moneyOK:
+	if fault == moneyOK {
 		return millionths, true
-	case moneyPrecision:
-		refuse(classTransactionPrecision, reasonLotSharesPrecision(security, account, text))
-	case moneyTooLarge:
-		refuse(classTooLarge, reasonLotSharesTooLarge(security, account, text))
-	case moneyNotANumber:
-		refuse(classNotANumber, reasonLotNotANumber(security, account))
 	}
+	refuse(refusalOf(fault, faultReasons{
+		precision:  func() string { return reasonLotSharesPrecision(security, account, text) },
+		tooLarge:   func() string { return reasonLotSharesTooLarge(security, account, text) },
+		notANumber: func() string { return reasonLotNotANumber(security, account) },
+	}))
 	return 0, false
 }
 

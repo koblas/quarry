@@ -82,6 +82,15 @@ func Test_parseMoney(t *testing.T) {
 	}
 }
 
+// AllocsPerRun panics in a parallel test, so this one is not parallel.
+func Test_parseMoney_reads_a_two_decimal_real_without_allocating(t *testing.T) {
+	for _, text := range []string{"12.34", "-12.34", "12", "0.5"} {
+		allocs := testing.AllocsPerRun(100, func() { _, _ = parseMoney("real", text) })
+
+		assert.Zero(t, allocs, text)
+	}
+}
+
 // scanBelowRealBound is how many cent values below realIntBound the scan
 // renders through SQLite, the range where a REAL's text is longest.
 const scanBelowRealBound = 1_000_000
