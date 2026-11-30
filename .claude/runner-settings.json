@@ -1,0 +1,49 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "env": {
+    "GOTELEMETRY": "off",
+    "ENABLE_LSP_TOOL": "1"
+  },
+  "sandbox": {
+    "enabled": true,
+    "allowUnsandboxedCommands": false,
+    "network": {
+      "allowLocalBinding": true,
+      "allowedDomains": ["proxy.golang.org", "sum.golang.org"]
+    },
+    "filesystem": {
+      "denyRead": ["~/"],
+      "allowRead": [
+        ".",
+        "~/Library/Caches/go-build",
+        "~/Library/Caches/golangci-lint",
+        "~/.gitconfig",
+        "~/.config/git"
+      ],
+      "allowWrite": [
+        ".",
+        "~/Library/Caches/go-build",
+        "~/Library/Caches/golangci-lint"
+      ]
+    }
+  },
+  "permissions": {
+    "allow": [
+      "Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "LSP",
+      "Bash(go *)", "Bash(gofmt *)", "Bash(golangci-lint *)",
+      "Bash(.claude/scripts/verify.sh *)", "Bash(.claude/scripts/test-stats.py *)",
+      "Bash(git diff *)", "Bash(git status*)", "Bash(git log *)", "Bash(git show *)", "Bash(git rev-parse *)",
+      "Bash(git ls-files *)", "Bash(git checkout -- *)", "Bash(git grep *)",
+      "Bash(grep *)", "Bash(/usr/bin/grep *)", "Bash(rg *)", "Bash(wc *)", "Bash(ls *)", "Bash(mkdir *)",
+      "Bash(cp *)", "Bash(mv *)", "Bash(mktemp *)",
+      "Bash(*/pipeline/*scripts/check.py *)", "Bash(*/pipeline/*scripts/spec-check.py *)", "Bash(*/pipeline/*scripts/pipeline.py plan-check *)",
+      "Bash(cd *)", "Bash(echo *)", "Bash(head *)", "Bash(tail *)", "Bash(sed -n *)",
+      "Bash(sort *)", "Bash(uniq *)", "Bash(cut *)", "Bash(diff *)"
+    ],
+    "deny": [
+      "Bash(git commit*)", "Bash(git push*)", "Bash(gh *)", "Bash(curl *)", "Bash(rm -rf *)",
+      "Bash(cat >*)", "Bash(cat <<*)", "Bash(tee *)", "Bash(sed -i*)", "Bash(perl -pi*)", "Bash(perl -0pi*)",
+      "Read(./.env)", "Read(./.env.*)"
+    ]
+  }
+}
