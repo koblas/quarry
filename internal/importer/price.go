@@ -3,6 +3,8 @@ package importer
 import (
 	"math/big"
 	"strings"
+
+	"github.com/koblas/quarry/internal/platform/halfeven"
 )
 
 // unscaledBound is the exclusive bound on a DECIMAL(18, n) column's unscaled units: 18 digits.
@@ -32,7 +34,7 @@ func parsePrice(typ, text string) (int64, moneyFault) {
 	if fault != moneyOK {
 		return 0, fault
 	}
-	rounded := roundHalfEven(value.Mul(value, millionthsScale))
+	rounded := halfeven.Round(value.Mul(value, millionthsScale))
 	if rounded.Cmp(unscaledBound) >= 0 {
 		return 0, moneyTooLarge
 	}
@@ -63,7 +65,7 @@ func parseFixed(typ, text string, f fixedPoint) (int64, moneyFault) {
 	if value.Cmp(big.NewRat(f.bound, 1)) >= 0 {
 		return 0, moneyTooLarge
 	}
-	units := roundHalfEven(new(big.Rat).Mul(value, f.scale))
+	units := halfeven.Round(new(big.Rat).Mul(value, f.scale))
 	snapped := new(big.Rat).SetFrac(units, f.scale.Num())
 	distance := snapped.Sub(snapped, value)
 	if distance.Abs(distance).Cmp(big.NewRat(1, f.toleranceInverse)) > 0 {
@@ -112,18 +114,4 @@ func isDecimalText(s string) bool {
 	}
 	intPart, fracPart, hasDot := strings.Cut(mantissa, ".")
 	return intPart != "" && allDigits(intPart) && allDigits(fracPart) && (!hasDot || fracPart != "")
-}
-
-// roundHalfEven returns the integer nearest the non-negative value, a tie going to the even neighbour.
-func roundHalfEven(value *big.Rat) *big.Int {
-	quotient, remainder := new(big.Int).QuoRem(value.Num(), value.Denom(), new(big.Int))
-	switch remainder.Lsh(remainder, 1).Cmp(value.Denom()) {
-	case 1:
-		quotient.Add(quotient, big.NewInt(1))
-	case 0:
-		if quotient.Bit(0) == 1 {
-			quotient.Add(quotient, big.NewInt(1))
-		}
-	}
-	return quotient
 }

@@ -10,6 +10,7 @@ import (
 	"sort"
 	"time"
 
+	"github.com/koblas/quarry/internal/platform/halfeven"
 	"github.com/koblas/quarry/internal/store"
 )
 
@@ -300,19 +301,7 @@ var (
 // millionthsOf returns shares in millionths, rounded half to even; a count beyond an int64 reads as the nearest one.
 func millionthsOf(shares *big.Rat) int64 {
 	scaled := new(big.Rat).Mul(shares, new(big.Rat).SetInt(sharesPerMillionth))
-	magnitude := new(big.Rat).Abs(scaled)
-	rounded, remainder := new(big.Int).QuoRem(magnitude.Num(), magnitude.Denom(), new(big.Int))
-	switch remainder.Lsh(remainder, 1).Cmp(magnitude.Denom()) {
-	case 1:
-		rounded.Add(rounded, big.NewInt(1))
-	case 0:
-		if rounded.Bit(0) == 1 {
-			rounded.Add(rounded, big.NewInt(1))
-		}
-	}
-	if scaled.Sign() < 0 {
-		rounded.Neg(rounded)
-	}
+	rounded := halfeven.Round(scaled)
 	switch {
 	case rounded.Cmp(minInt64) < 0:
 		return math.MinInt64
