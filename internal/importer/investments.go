@@ -311,16 +311,14 @@ func (s investmentSubject) shares() (sql.NullInt64, bool) {
 	}
 	text := col.text.String
 	millionths, fault := parseShares(col.typ, text)
-	switch fault {
-	case moneyOK:
+	if fault == moneyOK {
 		return sql.NullInt64{Int64: millionths, Valid: true}, true
-	case moneyPrecision:
-		s.refuse(classTransactionPrecision, reasonInvestmentSharesPrecision(s.day(), s.account, text))
-	case moneyTooLarge:
-		s.refuse(classTooLarge, reasonInvestmentSharesTooLarge(s.day(), s.account, text))
-	case moneyNotANumber:
-		s.refuse(classNotANumber, reasonInvestmentNotANumber(s.day(), s.account, "a share count"))
 	}
+	s.refuse(refusalOf(fault, faultReasons{
+		precision:  func() string { return reasonInvestmentSharesPrecision(s.day(), s.account, text) },
+		tooLarge:   func() string { return reasonInvestmentSharesTooLarge(s.day(), s.account, text) },
+		notANumber: func() string { return reasonInvestmentNotANumber(s.day(), s.account, "a share count") },
+	}))
 	return sql.NullInt64{}, false
 }
 
@@ -340,16 +338,14 @@ var (
 func (s investmentSubject) money(col numberColumn, what string, kind moneyColumn) (int64, bool) {
 	text := col.text.String
 	units, fault := kind.parse(col.typ, text)
-	switch fault {
-	case moneyOK:
+	if fault == moneyOK {
 		return units, true
-	case moneyPrecision:
-		s.refuse(classTransactionPrecision, reasonInvestmentMoneyPrecision(s.day(), s.account, what, text, kind.places))
-	case moneyTooLarge:
-		s.refuse(classTooLarge, reasonInvestmentMoneyTooLarge(s.day(), s.account, what, text))
-	case moneyNotANumber:
-		s.refuse(classNotANumber, reasonInvestmentNotANumber(s.day(), s.account, what))
 	}
+	s.refuse(refusalOf(fault, faultReasons{
+		precision:  func() string { return reasonInvestmentMoneyPrecision(s.day(), s.account, what, text, kind.places) },
+		tooLarge:   func() string { return reasonInvestmentMoneyTooLarge(s.day(), s.account, what, text) },
+		notANumber: func() string { return reasonInvestmentNotANumber(s.day(), s.account, what) },
+	}))
 	return 0, false
 }
 

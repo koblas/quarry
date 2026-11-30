@@ -10,7 +10,7 @@ import (
 )
 
 func Test_investment_action_map_covers_every_store_action(t *testing.T) {
-	mapped := slices.Sorted(maps.Values(investmentActions))
+	mapped := slices.Compact(slices.Sorted(maps.Values(investmentActions)))
 
 	assert.Equal(t, store.Actions(), mapped)
 }

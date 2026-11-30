@@ -444,6 +444,12 @@ func Test_import_refuses_an_investment_value_quarry_cannot_read(t *testing.T) {
 		{name: "shares beyond 6 decimals", units: "1.23456789", amount: "1.00", want: prefix + "has 1.23456789 shares, which has more than 6 decimal places"},
 		{name: "shares too large", units: "1000000000000", amount: "1.00", want: prefix + "has 1000000000000 shares, which is too large for quarry's share counts"},
 		{name: "shares not a number", units: "n/a", amount: "1.00", want: prefix + "has a share count that is not a number"},
+		{name: "negative shares beyond 6 decimals", units: "-1.23456789", amount: "1.00", want: prefix + "has -1.23456789 shares, which has more than 6 decimal places"},
+		{name: "exponent-form shares beyond 6 decimals", units: "1e-7", amount: "1.00", want: prefix + "has 1.0e-07 shares, which has more than 6 decimal places"},
+		{name: "exponent-form shares too large", units: "1e20", amount: "1.00", want: prefix + "has 1.0e+20 shares, which is too large for quarry's share counts"},
+		{name: "negative amount beyond 2 decimals", amount: "-1.234", want: prefix + "has an amount of -1.234, which has more than 2 decimal places"},
+		{name: "exponent-form amount beyond 2 decimals", amount: "1e-5", want: prefix + "has an amount of 1.0e-05, which has more than 2 decimal places"},
+		{name: "exponent-form amount too large", amount: "1e20", want: prefix + "has an amount of 1.0e+20, which is too large for quarry's amounts"},
 		{name: "amount beyond 2 decimals", amount: "1.234", want: prefix + "has an amount of 1.234, which has more than 2 decimal places"},
 		{name: "amount too large", amount: "10000000000000000", want: prefix + "has an amount of 10000000000000000, which is too large for quarry's amounts"},
 		{name: "amount not a number", amount: "n/a", want: prefix + "has an amount that is not a number"},
@@ -454,6 +460,7 @@ func Test_import_refuses_an_investment_value_quarry_cannot_read(t *testing.T) {
 		{name: "cost basis beyond 2 decimals", amount: "1.00", costBasis: "1.234", want: prefix + "has a cost basis of 1.234, which has more than 2 decimal places"},
 		{name: "cost basis too large", amount: "1.00", costBasis: "10000000000000000", want: prefix + "has a cost basis of 10000000000000000, which is too large for quarry's amounts"},
 		{name: "cost basis not a number", amount: "1.00", costBasis: "n/a", want: prefix + "has a cost basis that is not a number"},
+		{name: "amount and cost basis both unreadable", amount: "n/a", costBasis: "n/a", want: prefix + "has an amount that is not a number"},
 		{name: "commission and cost basis both unreadable", amount: "1.00", commission: "n/a", costBasis: "n/a", want: prefix + "has a commission that is not a number"},
 	}
 
