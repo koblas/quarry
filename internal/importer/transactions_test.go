@@ -154,13 +154,14 @@ func Test_import_refuses_a_transaction_with_reconcile_status_quarry_does_not_map
 func Test_import_skips_a_transaction_with_no_account_and_its_split(t *testing.T) {
 	t.Parallel()
 	b := v9fixture.NewBuilder()
+	acctPK := newChequing(b)
 	posted := time.Date(2024, 3, 2, 0, 0, 0, 0, time.UTC)
+	keptPK := transactionWithEntry(b, v9fixture.TransactionRow{Account: acctPK, Amount: "2.00", PostedDate: &posted})
 	transactionWithEntry(b, v9fixture.TransactionRow{Amount: "12.34", PostedDate: &posted})
 
 	fake, _ := importOK(t, b)
 
-	assert.Empty(t, fake.Rows.Transactions)
-	assert.Empty(t, fake.Rows.Splits)
+	assertOnlyTransactionKept(t, fake, keptPK)
 }
 
 func Test_import_refuses_a_transaction_with_no_amount(t *testing.T) {
@@ -387,11 +388,20 @@ func Test_import_skips_a_transaction_and_its_splits_in_a_deleted_account(t *test
 	deletedAcctPK := b.Account(v9fixture.AccountRow{Name: "Old", Type: "CHECKING", Currency: "CAD", Deleted: true})
 	posted := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
 	transactionWithEntry(b, v9fixture.TransactionRow{Account: deletedAcctPK, Amount: "1.00", PostedDate: &posted})
+	keptPK := transactionWithEntry(b, v9fixture.TransactionRow{Account: newChequing(b), Amount: "2.00", PostedDate: &posted})
 
 	fake, _ := importOK(t, b)
 
-	assert.Empty(t, fake.Rows.Transactions)
-	assert.Empty(t, fake.Rows.Splits)
+	assertOnlyTransactionKept(t, fake, keptPK)
+}
+
+// assertOnlyTransactionKept requires keptPK's transaction and its one split to be the only ones imported.
+func assertOnlyTransactionKept(tb testing.TB, fake *fakeStore, keptPK int64) {
+	tb.Helper()
+	require.Len(tb, fake.Rows.Transactions, 1)
+	assert.Equal(tb, keptPK, fake.Rows.Transactions[0].SourceID)
+	require.Len(tb, fake.Rows.Splits, 1)
+	assert.Equal(tb, "txn-"+itoa(keptPK), fake.Rows.Splits[0].TransactionID)
 }
 
 func Test_import_skips_a_transaction_whose_account_does_not_exist(t *testing.T) {
