@@ -14,7 +14,7 @@ var unscaledBound = new(big.Int).Exp(big.NewInt(10), big.NewInt(18), nil)
 var millionthsScale = big.NewRat(1_000_000, 1)
 
 // fixedPoint is a DECIMAL(18, n) column read by parseFixed: scale to unscaled units, bound in whole units,
-// and 1/toleranceInverse the distance within which a REAL is float residue of its nearest unit.
+// and 1/toleranceInverse its snap tolerance.
 type fixedPoint struct {
 	scale            *big.Rat
 	bound            int64
@@ -55,8 +55,8 @@ func parseCommission(typ, text string) (int64, moneyFault) {
 	return parseFixed(typ, text, commissionFixed)
 }
 
-// parseFixed returns the unscaled units of a numeric column exactly: a value within the snap tolerance of a
-// unit is that unit, one further off is moneyPrecision, one reaching the bound moneyTooLarge.
+// parseFixed returns the unscaled units of a numeric column exactly, snapped to its unit; moneyPrecision
+// beyond the snap tolerance, moneyTooLarge at the bound.
 func parseFixed(typ, text string, f fixedPoint) (int64, moneyFault) {
 	value, negative, fault := decimalColumn(typ, text)
 	if fault != moneyOK {

@@ -24,7 +24,7 @@ const dollarBound = 10_000_000_000_000_000 // 1e16
 // can render a 2-decimal REAL with float noise, so its cents cannot be trusted.
 const realIntBound = 1_000_000_000 // 1e9
 
-// snapToleranceInverse is 1 over the dollar tolerance within which a REAL is float residue of its cent.
+// snapToleranceInverse is 1 over the money columns' snap tolerance in dollars.
 const snapToleranceInverse = 1_000_000 // tolerance 1e-6
 
 var (
@@ -35,7 +35,7 @@ var (
 )
 
 // parseMoney returns the cents of one non-NULL money column from its
-// typeof() and text, exactly. A REAL within the snap tolerance of a cent is that cent.
+// typeof() and text, exactly, snapping a REAL to its cent.
 func parseMoney(typ, text string) (int64, moneyFault) {
 	switch typ {
 	case "integer":
