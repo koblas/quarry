@@ -26,4 +26,5 @@ type SourceOpener func(ctx context.Context, path string) (Source, error)
 type Store interface {
 	Replace(ctx context.Context, rows store.Rows) (store.Replaced, error)
 	CheckShares(ctx context.Context, rows store.Rows) (store.ShareCheck, error)
+	ReadPrevious(ctx context.Context) (store.PreviousImport, error)
 }

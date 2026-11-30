@@ -240,6 +240,44 @@ func Test_Validation_fails_when_a_share_count_differs(t *testing.T) {
 	assert.True(t, v.Failed())
 }
 
+func Test_Validation_fails_when_any_one_check_alone_found_a_mismatch(t *testing.T) {
+	cases := map[string]store.Validation{
+		"balance": {Balances: store.BalanceCheck{Mismatched: []store.BalanceMismatch{{ID: "a"}}}},
+		"split":   {Splits: store.SplitCheck{Mismatched: []store.SplitMismatch{{ID: "t"}}}},
+		"drop":    {Drop: store.DropCheck{Compared: true, Tables: []store.TableDrop{{Table: "transactions"}}}},
+	}
+	for name, v := range cases {
+		t.Run(name, func(t *testing.T) {
+			assert.True(t, v.Failed())
+		})
+	}
+}
+
+func Test_Validation_Failed_skips_only_an_accepted_drop(t *testing.T) {
+	tables := []store.TableDrop{{Table: "transactions", Previous: 1000, Now: 800}}
+	earliest := &store.EarliestDrop{Previous: time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC)}
+	balance := store.BalanceCheck{Mismatched: []store.BalanceMismatch{{ID: "a"}}}
+	split := store.SplitCheck{Mismatched: []store.SplitMismatch{{ID: "t"}}}
+	share := store.ShareCheck{Mismatched: []store.ShareMismatch{{AccountID: "a"}}}
+	cases := []struct {
+		name string
+		v    store.Validation
+		want bool
+	}{
+		{"drop alone", store.Validation{Drop: store.DropCheck{Tables: tables}}, true},
+		{"earliest alone", store.Validation{Drop: store.DropCheck{Earliest: earliest}}, true},
+		{"accepted drop", store.Validation{Drop: store.DropCheck{Tables: tables, Earliest: earliest, Accepted: true}}, false},
+		{"accepted drop with balance", store.Validation{Balances: balance, Drop: store.DropCheck{Tables: tables, Accepted: true}}, true},
+		{"accepted drop with split", store.Validation{Splits: split, Drop: store.DropCheck{Tables: tables, Accepted: true}}, true},
+		{"accepted drop with share", store.Validation{Shares: share, Drop: store.DropCheck{Tables: tables, Accepted: true}}, true},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			assert.Equal(t, c.want, c.v.Failed())
+		})
+	}
+}
+
 func Test_Validation_passes_when_every_share_count_matches(t *testing.T) {
 	v := store.Validation{Shares: store.ShareCheck{Checked: 2}}
 

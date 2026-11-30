@@ -25,6 +25,7 @@ Snapshots the open Quicken file and rebuilds quarry's store from it.
 |---|---|
 | `--quicken` *path* | The `.quicken` file to snapshot. Default: `quicken.path` in the config file, else the only one in `~/Documents` or Quicken's Documents folder. |
 | `--from` *snapshot* | Rebuild the store from this snapshot instead of reading Quicken: an id such as `20260927T143005Z`, or the path to its `.sqlite` file. |
+| `--accept-drop` | Build the store even if transactions, splits or accounts fell by more than 10% (and at least 50 rows), or the earliest transaction moved more than 30 days later, since the previous import. Applies to this sync only; use it once you know the data was removed in Quicken on purpose. Without it, such a sync fails and leaves the store unchanged. |
 
 ### `quarry status`
 

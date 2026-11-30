@@ -509,8 +509,9 @@ func syncCSVDuplicates(t *testing.T, home, dir string, withFixed bool) csvDuplic
 		open:      fmt.Sprintf("duplicate:txn-%d+txn-%d", first, second),
 		openFirst: fmt.Sprintf("txn-%d", first), openSecond: fmt.Sprintf("txn-%d", second),
 	}
+	// The July transaction stays in both syncs so the earliest date does not jump past the drop check.
+	fixedFirst := categorizedPayeeTxn(b, chequingPK, netflixPK, billsPK, day(time.July, 1), "-31.25")
 	if withFixed {
-		fixedFirst := categorizedPayeeTxn(b, chequingPK, netflixPK, billsPK, day(time.July, 1), "-31.25")
 		fixedSecond := categorizedPayeeTxn(b, chequingPK, netflixPK, billsPK, day(time.July, 2), "-31.25")
 		ids.fixed = fmt.Sprintf("duplicate:txn-%d+txn-%d", fixedFirst, fixedSecond)
 	}

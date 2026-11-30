@@ -93,7 +93,7 @@ quarry never writes to Quicken and never edits its own store by request. To fix 
 | `snapshot.taken_at` null | status JSON | "Data as of an unknown date (latest transaction <dates.last>)." |
 | `rates.fetch_error` set | status JSON | The conversion sentence in section 1. |
 | `warnings[]` not empty | any JSON | Relay the warnings that bear on the answer. |
-| Sync refused (Quicken closed, reconciliation failed, schema differs) | exit 1 from `quarry sync` | Quote the line; "the previous data is unchanged"; answer from it with its date. |
+| Sync refused (Quicken closed, reconciliation failed, schema differs, large drop) | exit 1 from `quarry sync` | Quote the line; "the previous data is unchanged"; answer from it with its date. Never run `--accept-drop` on your own: only after the user says the data was removed in Quicken on purpose, and then as the refusal's own `quarry sync --from <id> --accept-drop`. |
 
 ## 9. Without a shell: MCP tools
 

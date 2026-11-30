@@ -35,6 +35,8 @@ type fakeStore struct {
 	replaceCalls  int
 	shareCheck    store.ShareCheck
 	shareErr      error
+	previous      store.PreviousImport
+	previousErr   error
 }
 
 func (f *fakeStore) failNext(err error) { f.nextErr = err }
@@ -42,6 +44,11 @@ func (f *fakeStore) failNext(err error) { f.nextErr = err }
 // CheckShares answers the configured shareCheck (default: nothing checked, no mismatch).
 func (f *fakeStore) CheckShares(context.Context, store.Rows) (store.ShareCheck, error) {
 	return f.shareCheck, f.shareErr
+}
+
+// ReadPrevious answers the configured previous (default: no previous store).
+func (f *fakeStore) ReadPrevious(context.Context) (store.PreviousImport, error) {
+	return f.previous, f.previousErr
 }
 
 func (f *fakeStore) Replace(_ context.Context, rows store.Rows) (store.Replaced, error) {
@@ -60,7 +67,13 @@ func (f *fakeStore) Replace(_ context.Context, rows store.Rows) (store.Replaced,
 // importInto imports the snapshot at dataPath into fake.
 func importInto(tb testing.TB, fake *fakeStore, dataPath string) (store.Result, error) {
 	tb.Helper()
-	return importer.NewServer(importer.WithStore(fake)).Import(tb.Context(), store.SnapshotRef{Path: dataPath})
+	return importIntoWith(tb, fake, dataPath, store.ImportOptions{})
+}
+
+// importIntoWith imports the snapshot at dataPath into fake under opts.
+func importIntoWith(tb testing.TB, fake *fakeStore, dataPath string, opts store.ImportOptions) (store.Result, error) {
+	tb.Helper()
+	return importer.NewServer(importer.WithStore(fake)).Import(tb.Context(), store.SnapshotRef{Path: dataPath}, opts)
 }
 
 // importResolvingEntities imports the snapshot at dataPath into fake with entity-numbered names resolved through
@@ -68,7 +81,7 @@ func importInto(tb testing.TB, fake *fakeStore, dataPath string) (store.Result, 
 func importResolvingEntities(tb testing.TB, fake *fakeStore, dataPath string) (store.Result, error) {
 	tb.Helper()
 	return importer.NewServer(importer.WithStore(fake), importer.WithEntityResolver(v9.ResolveName)).
-		Import(tb.Context(), store.SnapshotRef{Path: dataPath})
+		Import(tb.Context(), store.SnapshotRef{Path: dataPath}, store.ImportOptions{})
 }
 
 // importBuilt writes b to a fresh bundle and imports it into fake.

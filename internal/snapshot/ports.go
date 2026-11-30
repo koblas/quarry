@@ -57,7 +57,7 @@ type Destination interface {
 type Importer interface {
 	// Import maps snap.Path's data into quarry's schema and writes it
 	// through the importer's own Store, returning the store.Result it built.
-	Import(ctx context.Context, snap store.SnapshotRef) (store.Result, error)
+	Import(ctx context.Context, snap store.SnapshotRef, opts store.ImportOptions) (store.Result, error)
 }
 
 // StoreProbe locates the store the wired Importer writes, so refusal copy

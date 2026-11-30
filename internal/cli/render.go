@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/koblas/quarry/internal/finding"
@@ -92,6 +93,7 @@ func renderStore(result store.Result, home string) string {
 	var b strings.Builder
 	fmt.Fprintf(&b, "%-10s%s\n", "Store", homepath.Abbreviate(home, result.Path))
 	fmt.Fprintf(&b, "%-10s%s\n", "Rows", rowsPhrase(result.Counts))
+	writeDropLine(&b, result.Validation.Drop)
 	bc := result.Validation.Balances
 	fmt.Fprintf(&b, "%-10s%s\n", "Balances", balancesPhrase(balanceCounts{Checked: bc.Checked, NeverReconciled: len(bc.NeverReconciled), InvestmentAccounts: bc.InvestmentAccounts}))
 	fmt.Fprintf(&b, "%-10s%s\n", "Splits", splitsPhrase(result.Validation.Splits.Checked))
@@ -100,6 +102,73 @@ func renderStore(result store.Result, home string) string {
 	fmt.Fprintf(&b, "%-10s%s\n", "Findings", findingsPhrase(result.Findings, result.FindingsCarried))
 	fmt.Fprintf(&b, "%-10s%s\n", "Rates", ratesPhrase(result.Rates, result.Counts.Transactions))
 	return b.String()
+}
+
+// writeDropLine appends the Drop line, followed by one row per table that fell past the threshold.
+func writeDropLine(b *strings.Builder, d store.DropCheck) {
+	switch {
+	case d.Fault != nil:
+		fmt.Fprintf(b, "%-10s%s\n", "Drop", "not checked: the previous store could not be read")
+	case !d.Compared:
+		fmt.Fprintf(b, "%-10s%s\n", "Drop", "not checked: no previous store")
+	case d.Accepted:
+		fmt.Fprintf(b, "%-10s%s\n", "Drop", "ACCEPTED since the previous import (--accept-drop)")
+		writeDropRows(b, d)
+	case len(d.Tables) == 0 && d.Earliest == nil:
+		fmt.Fprintf(b, "%-10s%s\n", "Drop", "none since the previous import")
+	default:
+		fmt.Fprintf(b, "%-10s%s\n", "Drop", "TOO LARGE since the previous import")
+		writeDropRows(b, d)
+	}
+}
+
+const earliestLabel = "earliest transaction"
+
+// writeDropRows appends one row per fallen table, then the earliest-date row: labels padded to the
+// widest plus two across both kinds, the previous, now and fell numbers right-aligned.
+func writeDropRows(b *strings.Builder, d store.DropCheck) {
+	tables := d.Tables
+	var labelW, prevW, nowW, fellW int
+	if d.Earliest != nil {
+		labelW = len(earliestLabel)
+	}
+	for _, t := range tables {
+		labelW = max(labelW, len(t.Table))
+		prevW = max(prevW, len(humanize.Thousands(t.Previous)))
+		nowW = max(nowW, len(humanize.Thousands(t.Now)))
+		fellW = max(fellW, len(humanize.Thousands(t.Previous-t.Now)))
+	}
+	for _, t := range tables {
+		fmt.Fprintf(b, "  ! %-*s  previous %*s  now %*s  fell %*s (%s%%)\n",
+			labelW, t.Table, prevW, humanize.Thousands(t.Previous), nowW, humanize.Thousands(t.Now),
+			fellW, humanize.Thousands(t.Previous-t.Now), fellPercent(t.Previous, t.Previous-t.Now))
+	}
+	if e := d.Earliest; e != nil {
+		fmt.Fprintf(b, "  ! %-*s  previous %s  now %s\n", labelW, earliestLabel,
+			e.Previous.Format(document.DateLayout), earliestNow(e))
+	}
+}
+
+// earliestNow is the new import's earliest date and the days it moved later, or "none".
+func earliestNow(e *store.EarliestDrop) string {
+	if e.Now == nil {
+		return "none"
+	}
+	days := int(utcDate(*e.Now).Sub(utcDate(e.Previous)) / (24 * time.Hour))
+	return fmt.Sprintf("%s  later by %s days", e.Now.Format(document.DateLayout), humanize.Thousands(days))
+}
+
+// utcDate is t's calendar date at UTC midnight, so differences count whole days across DST.
+func utcDate(t time.Time) time.Time {
+	y, m, d := t.UTC().Date()
+	return time.Date(y, m, d, 0, 0, 0, 0, time.UTC)
+}
+
+// fellPercent is lost as a percent of previous to one decimal place, rounded up so a drop
+// past the 10% threshold never prints as 10.0%.
+func fellPercent(previous, lost int) string {
+	tenths := (lost*1000 + previous - 1) / previous
+	return fmt.Sprintf("%d.%d", tenths/10, tenths%10)
 }
 
 // ratesPhrase renders the rates a build stored: the span with "(N new)", "(up to date)" or a failed-fetch clause, or why there are none.
@@ -479,6 +548,7 @@ func renderStoreFailure(result store.Result, storeExisted bool, home string) str
 	var b strings.Builder
 	fmt.Fprintf(&b, "%-10s%s\n", "Store", storeFailureLine(result.Path, storeExisted, home))
 	fmt.Fprintf(&b, "%-10s%s\n", "Rows", rowsPhrase(result.Counts))
+	writeDropLine(&b, result.Validation.Drop)
 
 	if mismatched := result.Validation.Balances.Mismatched; len(mismatched) > 0 {
 		fmt.Fprintf(&b, "%-10s%s\n", "Balances", balancesDifferPhrase(result.Validation.Balances))

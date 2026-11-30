@@ -287,7 +287,7 @@ func Test_import_reads_the_join_table_as_written_when_the_resolver_cannot_rename
 			fake := &fakeStore{}
 
 			_, err := importer.NewServer(importer.WithStore(fake), importer.WithEntityResolver(resolve)).
-				Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)})
+				Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)}, store.ImportOptions{})
 
 			require.NoError(t, err)
 			assert.Equal(t, []store.SplitTag{want}, fake.Rows.SplitTags)
@@ -343,7 +343,7 @@ func Test_import_propagates_a_fault_reading_the_renumbered_join_table(t *testing
 		importer.WithStore(&fakeStore{}), importer.WithEntityResolver(v9.ResolveName),
 		importer.WithSourceOpener(openerFailingOn("Z_16USERTAGS", errSourceBoom)))
 
-	_, err := srv.Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)})
+	_, err := srv.Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)}, store.ImportOptions{})
 
 	require.ErrorIs(t, err, errSourceBoom)
 	require.ErrorContains(t, err, "read split tags")

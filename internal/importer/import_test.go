@@ -161,7 +161,7 @@ func Test_import_hands_the_store_one_import_run_describing_the_build(t *testing.
 	fake := &fakeStore{}
 	before := time.Now().UTC()
 
-	_, err := importer.NewServer(importer.WithStore(fake)).Import(t.Context(), snap)
+	_, err := importer.NewServer(importer.WithStore(fake)).Import(t.Context(), snap, store.ImportOptions{})
 
 	after := time.Now().UTC()
 	require.NoError(t, err)
@@ -387,6 +387,120 @@ func Test_import_returns_the_share_check_error_without_replacing_the_store(t *te
 	assert.Zero(t, fake.replaceCalls)
 }
 
+var errPreviousUnreadable = errors.New("previous store unreadable")
+
+func Test_import_refuses_to_replace_the_store_when_transactions_dropped_past_the_threshold(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{previous: store.PreviousImport{Found: true, Transactions: 1000}}
+
+	result, err := importBuilt(t, fake, v9fixture.NewBuilder())
+
+	require.ErrorIs(t, err, store.ErrValidationFailed)
+	assert.Zero(t, fake.replaceCalls)
+	assert.False(t, result.Built)
+	assert.Equal(t, store.DropCheck{
+		Compared: true, Tables: []store.TableDrop{{Table: "transactions", Previous: 1000, Now: 0}},
+	}, result.Validation.Drop)
+}
+
+func Test_import_builds_an_accepted_drop_and_records_it_on_the_import_run(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{previous: store.PreviousImport{Found: true, Transactions: 1000}}
+
+	result, err := importIntoWith(t, fake, snapshotPath(t, v9fixture.NewBuilder()), store.ImportOptions{AcceptDrop: true})
+
+	require.NoError(t, err)
+	assert.True(t, result.Built)
+	assert.Equal(t, 1, fake.replaceCalls)
+	assert.True(t, result.Validation.Drop.Accepted)
+	assert.Equal(t, []store.TableDrop{{Table: "transactions", Previous: 1000, Now: 0}}, result.Validation.Drop.Tables)
+	require.Len(t, fake.Rows.ImportRuns, 1)
+	assert.True(t, fake.Rows.ImportRuns[0].DropAccepted)
+}
+
+func Test_import_builds_an_accepted_earliest_date_drop_and_records_it_on_the_import_run(t *testing.T) {
+	t.Parallel()
+	march1 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	fake := &fakeStore{previous: store.PreviousImport{Found: true, Earliest: &march1}}
+
+	result, err := importIntoWith(t, fake, snapshotPath(t, v9fixture.NewBuilder()), store.ImportOptions{AcceptDrop: true})
+
+	require.NoError(t, err)
+	assert.True(t, result.Built)
+	assert.True(t, result.Validation.Drop.Accepted)
+	assert.NotNil(t, result.Validation.Drop.Earliest)
+	require.Len(t, fake.Rows.ImportRuns, 1)
+	assert.True(t, fake.Rows.ImportRuns[0].DropAccepted)
+}
+
+func Test_import_with_accept_drop_and_nothing_dropped_accepts_nothing(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{previous: store.PreviousImport{Found: true, Transactions: 0}}
+
+	result, err := importIntoWith(t, fake, snapshotPath(t, v9fixture.NewBuilder()), store.ImportOptions{AcceptDrop: true})
+
+	require.NoError(t, err)
+	assert.False(t, result.Validation.Drop.Accepted)
+	require.Len(t, fake.Rows.ImportRuns, 1)
+	assert.False(t, fake.Rows.ImportRuns[0].DropAccepted)
+}
+
+func Test_import_with_accept_drop_still_refuses_a_balance_mismatch(t *testing.T) {
+	t.Parallel()
+	b := v9fixture.NewBuilder()
+	acctPK := chequingWithOneReconciledTxn(b, "100.00")
+	feb := time.Date(2026, 2, 28, 0, 0, 0, 0, time.UTC)
+	b.Reconcile(v9fixture.ReconcileRow{Account: acctPK, EndDate: &feb, EndingBalance: "100.01"})
+	fake := &fakeStore{previous: store.PreviousImport{Found: true, Transactions: 1000}}
+
+	result, err := importIntoWith(t, fake, snapshotPath(t, b), store.ImportOptions{AcceptDrop: true})
+
+	require.ErrorIs(t, err, store.ErrValidationFailed)
+	assert.Zero(t, fake.replaceCalls)
+	assert.False(t, result.Built)
+	assert.Len(t, result.Validation.Balances.Mismatched, 1)
+	assert.True(t, result.Validation.Drop.Accepted)
+}
+
+func Test_import_replaces_the_store_without_comparing_when_there_is_no_previous_store(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{}
+
+	result, err := importBuilt(t, fake, v9fixture.NewBuilder())
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, fake.replaceCalls)
+	assert.True(t, result.Built)
+	assert.Equal(t, store.DropCheck{}, result.Validation.Drop)
+}
+
+func Test_import_builds_without_comparing_when_the_previous_store_cannot_be_read(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{
+		previous:    store.PreviousImport{Found: true, Transactions: 1000},
+		previousErr: &store.OpenError{Fault: store.OpenFaultOther, Path: "quarry.duckdb", Err: errPreviousUnreadable},
+	}
+
+	result, err := importBuilt(t, fake, v9fixture.NewBuilder())
+
+	require.NoError(t, err)
+	assert.Equal(t, 1, fake.replaceCalls)
+	assert.True(t, result.Built)
+	assert.False(t, result.Validation.Drop.Compared)
+	assert.Same(t, fake.previousErr, result.Validation.Drop.Fault)
+}
+
+func Test_import_leaves_no_drop_fault_without_a_previous_store(t *testing.T) {
+	t.Parallel()
+	fake := &fakeStore{}
+
+	result, err := importBuilt(t, fake, v9fixture.NewBuilder())
+
+	require.NoError(t, err)
+	assert.True(t, result.Built)
+	assert.Nil(t, result.Validation.Drop.Fault)
+}
+
 // faultingSource wraps a real Source, failing every QueryRows call whose
 // query text contains match with err — one query point at a time.
 type faultingSource struct {
@@ -521,7 +635,7 @@ func Test_import_propagates_a_fault_from_every_source_query(t *testing.T) {
 			t.Parallel()
 			srv := importer.NewServer(importer.WithStore(&fakeStore{}), importer.WithSourceOpener(openerFailingOn(c.match, errSourceBoom)))
 
-			_, err := srv.Import(t.Context(), store.SnapshotRef{Path: dataPath})
+			_, err := srv.Import(t.Context(), store.SnapshotRef{Path: dataPath}, store.ImportOptions{})
 
 			require.ErrorIs(t, err, errSourceBoom)
 			require.ErrorContains(t, err, c.want)
@@ -540,7 +654,7 @@ func Test_import_propagates_a_scan_fault_from_every_source_query(t *testing.T) {
 			t.Parallel()
 			srv := importer.NewServer(importer.WithStore(&fakeStore{}), importer.WithSourceOpener(openerScanFailingOn(c.match, errSourceBoom)))
 
-			_, err := srv.Import(t.Context(), store.SnapshotRef{Path: dataPath})
+			_, err := srv.Import(t.Context(), store.SnapshotRef{Path: dataPath}, store.ImportOptions{})
 
 			require.ErrorIs(t, err, errSourceBoom)
 			require.ErrorContains(t, err, c.want)

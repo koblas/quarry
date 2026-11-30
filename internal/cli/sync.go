@@ -37,6 +37,7 @@ var errFromWithQuickenUsage = UsageError{
 // quicken.path or discovery), sync it, and render the result.
 func newSyncCommand(newServer ServerFactory, loadConfig ConfigLoader, jsonOut *bool) *cobra.Command {
 	var quickenPath, fromValue string
+	var acceptDrop bool
 
 	cmd := &cobra.Command{
 		Use:   "sync",
@@ -106,8 +107,14 @@ does not read Quicken at all.`,
 			printConfigWarnings(cmd, cfg.Warnings)
 
 			classification := classificationOf(cfg)
-			srv, err := newServer(cmd.Context(), snapshot.WithAutoPrune(cfg.Keep), snapshot.WithIgnore(cfg.Ignore),
-				snapshot.WithReadTimeFindings(func(list store.FindingList) []finding.State { return report.ReadTimeStates(list, classification) }))
+			opts := []snapshot.Option{
+				snapshot.WithAutoPrune(cfg.Keep), snapshot.WithIgnore(cfg.Ignore),
+				snapshot.WithReadTimeFindings(func(list store.FindingList) []finding.State { return report.ReadTimeStates(list, classification) }),
+			}
+			if acceptDrop {
+				opts = append(opts, snapshot.WithAcceptDrop())
+			}
+			srv, err := newServer(cmd.Context(), opts...)
 			if err != nil {
 				return &runtimeError{err: err}
 			}
@@ -176,6 +183,10 @@ does not read Quicken at all.`,
 		"`path` to the .quicken file to snapshot (default: quicken.path in the config file, else the only one in ~/Documents or Quicken's Documents folder)")
 	cmd.Flags().StringVar(&fromValue, "from", "",
 		"`snapshot` to rebuild the store from instead of reading Quicken: an ID such as 20260927T143005Z, or the path to its .sqlite file")
+	cmd.Flags().BoolVar(&acceptDrop, "accept-drop", false,
+		"build the store even though transactions, splits or accounts fell by more than 10%, "+
+			"or the earliest transaction moved more than 30 days later, since the previous import; "+
+			"for one sync after removing data in Quicken on purpose")
 
 	return cmd
 }

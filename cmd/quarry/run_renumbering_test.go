@@ -73,10 +73,11 @@ func Test_run_verifies_a_file_with_the_original_entity_numbering(t *testing.T) {
 	assert.Empty(t, stderr.String())
 	art := readSyncArtifacts(t, home)
 	want := art.head(t, home, bundle.Dir, "1 account") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", abbreviated(t, art.storePath, home),
 		"Rows", "0 transactions, 0 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "no accounts to check; 1 never reconciled",
 		"Splits", "no transactions to check",
 		"Shares", "no holdings to check",

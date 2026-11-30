@@ -38,6 +38,47 @@ type storeDocument struct {
 	Transfers transfersDocument       `json:"transfers"`
 	Findings  *document.FindingCounts `json:"findings"`
 	Rates     *ratesDocument          `json:"rates"`
+	Drop      *dropDocument           `json:"drop"`
+}
+
+// dropDocument is the --json "store.drop" object: whether the import was compared with the
+// previous store, whether a drop was accepted, the tables that fell, and the earliest-date jump (null unless it failed).
+type dropDocument struct {
+	Compared            bool                  `json:"compared"`
+	Accepted            bool                  `json:"accepted"`
+	Tables              []tableDropDocument   `json:"tables"`
+	EarliestTransaction *earliestDropDocument `json:"earliest_transaction"`
+}
+
+// tableDropDocument is one entry of "store.drop.tables".
+type tableDropDocument struct {
+	Table    string `json:"table"`
+	Previous int    `json:"previous"`
+	Now      int    `json:"now"`
+}
+
+// earliestDropDocument is "store.drop.earliest_transaction"; Now is null when the import has no transactions.
+type earliestDropDocument struct {
+	Previous string  `json:"previous"`
+	Now      *string `json:"now"`
+}
+
+// newDropDocument converts d into the --json shape; Tables is never nil.
+func newDropDocument(d store.DropCheck) *dropDocument {
+	tables := make([]tableDropDocument, len(d.Tables))
+	for i, t := range d.Tables {
+		tables[i] = tableDropDocument{Table: t.Table, Previous: t.Previous, Now: t.Now}
+	}
+	doc := dropDocument{Compared: d.Compared, Accepted: d.Accepted, Tables: tables}
+	if e := d.Earliest; e != nil {
+		earliest := earliestDropDocument{Previous: e.Previous.Format(document.DateLayout)}
+		if e.Now != nil {
+			now := e.Now.Format(document.DateLayout)
+			earliest.Now = &now
+		}
+		doc.EarliestTransaction = &earliest
+	}
+	return &doc
 }
 
 // ratesDocument is the --json "store.rates" object: the stored span (null when none), how many rates this
@@ -183,6 +224,7 @@ func newStoreDocument(result *store.Result) *storeDocument {
 		Transfers: newTransfersDocument(result.Validation.Transfers),
 		Findings:  newFindingsDocument(result),
 		Rates:     newRatesDocument(result),
+		Drop:      newDropDocument(result.Validation.Drop),
 	}
 }
 

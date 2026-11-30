@@ -205,7 +205,7 @@ Write user-supplied values only in a recipe's ¤params¤ row, and double any sin
 | ¤snapshot.taken_at¤ null | status JSON | "Data as of an unknown date (latest transaction <dates.last>)." |
 | ¤rates.fetch_error¤ set | status JSON | The conversion sentence in section 1. |
 | ¤warnings[]¤ not empty | any JSON | Relay the warnings that bear on the answer. |
-| Sync refused (Quicken closed, reconciliation failed, schema differs) | exit 1 from ¤quarry sync¤ | Quote the line; "the previous data is unchanged"; answer from it with its date. |`
+| Sync refused (Quicken closed, reconciliation failed, schema differs, large drop) | exit 1 from ¤quarry sync¤ | Quote the line; "the previous data is unchanged"; answer from it with its date. Never run ¤--accept-drop¤ on your own: only after the user says the data was removed in Quicken on purpose, and then as the refusal's own ¤quarry sync --from <id> --accept-drop¤. |`
 
 	skillSection9 = `If you cannot run shell commands but quarry's MCP tools are available, use them; they return the same numbers. ¤sync_status¤ for section 1, ¤spending¤, ¤cash_flow¤, ¤recurring_charges¤, ¤anomalies¤, ¤search_transactions¤, ¤holdings¤, ¤net_worth¤, ¤acb¤, ¤monthly_summary¤, ¤data_quality¤ for the commands in section 4, ¤describe_schema¤ and ¤query¤ for section 5. The MCP server cannot run ¤sync¤.`
 

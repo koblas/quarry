@@ -150,3 +150,15 @@ copy, the copy is the contract.
   one steady at its month end that broke later. That is accepted, since summary judges as of the
   month's last day and plain `recurring` judges only the latest run as of today.
   (`pre-product-spec:docs/specifications/phase4f-summary/REFERENCE-CHECK.md`)
+
+### 2026-11-30 · Drop check between imports (import-drift-check, #53)
+<!-- from: import-drift-check -->
+
+- A large drop fails the sync as a validation failure: `transactions`, `splits` or `accounts` falling by more than 10% **and** at least 50 rows, or the earliest transaction moving more than 30 days later (or vanishing). Both count conditions, so a small file's few deletions and a big file's routine cleanup both pass. Categories, payees and tags are not checked: cleanup in Quicken shrinks them on purpose. <!-- from: import-drift-check -->
+- Increases never fail; only the earliest date is checked, not the latest. <!-- from: import-drift-check -->
+- The previous side is read live from the store being replaced, not from `import_runs`, so the comparison needs no new columns and survives an older `import_runs` format. <!-- from: import-drift-check -->
+- No previous store passes; an unreadable previous store skips the check with a stderr warning rather than refusing, since this sync is how the user replaces the broken store. <!-- from: import-drift-check -->
+- `--accept-drop` is the only way through, one sync at a time; there is no config key, so a scheduled job never accepts a drop. It does not skip any other check. `sync --from <older snapshot>` is gated like any sync. <!-- from: import-drift-check -->
+- The refusal's next step is `quarry sync --from <id> --accept-drop`, naming the kept snapshot, so the user accepts exactly what was checked; it is offered only when the drop is the sole failure. <!-- from: import-drift-check -->
+- An accepted drop is recorded as `import_runs.drop_accepted` (nullable BOOLEAN), so "why did my history shrink" can be answered later with `quarry sql`; `status` and `sync_status` do not show it. <!-- from: import-drift-check -->
+- Copy, `--json` shape and the per-case `Drop` line are in [components.md, Drop check](components.md#drop-check-against-the-previous-import); that copy is the contract. <!-- from: import-drift-check -->

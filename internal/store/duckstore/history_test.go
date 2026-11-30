@@ -75,13 +75,15 @@ func Test_replace_carries_null_for_columns_an_older_store_lacks(t *testing.T) {
 
 	require.NoError(t, err)
 	assert.Nil(t, replaced.HistoryFault)
+	assert.Equal(t, st.Path(), replaced.Path)
 	db := openReadOnly(t, st.Path())
 	assertScalar(t, db, `SELECT CAST(count(*) AS VARCHAR) FROM import_runs WHERE id = 4
 		AND snapshot_path = '/snapshots/phase1.sqlite' AND accounts_rows = 7
 		AND snapshot_taken_at IS NULL AND source_path IS NULL AND balances_never_reconciled IS NULL
 		AND investment_accounts IS NULL AND transfers_paired IS NULL AND transfers_cross_currency IS NULL
 		AND rates_checked_from IS NULL AND rates_last IS NULL AND rates_fetch_error IS NULL
-		AND securities_rows IS NULL AND prices_rows IS NULL AND investment_transactions_rows IS NULL AND shares_checked IS NULL`, "1")
+		AND securities_rows IS NULL AND prices_rows IS NULL AND investment_transactions_rows IS NULL AND shares_checked IS NULL
+			AND drop_accepted IS NULL`, "1")
 	assertScalar(t, db, `SELECT CAST(count(*) AS VARCHAR) FROM duckdb_columns()
 		WHERE table_name = 'import_runs' AND column_name = 'investment_transactions_not_imported'`, "0")
 }
@@ -116,6 +118,22 @@ func Test_replace_carries_the_shares_checked_count_of_a_run_into_the_next_store(
 	db := openReadOnly(t, st.Path())
 	assertScalar(t, db, `SELECT concat_ws(' ', id, shares_checked) FROM import_runs WHERE id = 1`, "1 21")
 	assertScalar(t, db, `SELECT concat_ws(' ', id, shares_checked) FROM import_runs WHERE id = 2`, "2 3")
+}
+
+func Test_replace_carries_the_drop_accepted_flag_of_a_run_into_the_next_store(t *testing.T) {
+	t.Parallel()
+	st := duckstore.New(t.TempDir())
+	first := minimalRows()
+	first.ImportRuns[0].DropAccepted = true
+	_, err := st.Replace(t.Context(), first)
+	require.NoError(t, err)
+
+	_, err = st.Replace(t.Context(), minimalRows())
+
+	require.NoError(t, err)
+	db := openReadOnly(t, st.Path())
+	assertScalar(t, db, `SELECT concat_ws(' ', id, drop_accepted) FROM import_runs WHERE id = 1`, "1 true")
+	assertScalar(t, db, `SELECT concat_ws(' ', id, drop_accepted) FROM import_runs WHERE id = 2`, "2 false")
 }
 
 func Test_replace_records_no_rates_columns_for_the_new_run(t *testing.T) {

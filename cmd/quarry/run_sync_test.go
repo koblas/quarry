@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"os"
 	"path/filepath"
 	"slices"
 	"strconv"
@@ -757,6 +758,109 @@ INSERT INTO import_runs (id, started_at, finished_at, snapshot_path, snapshot_sh
 VALUES (7, '2026-06-01 10:00:00', '2026-06-01 10:00:02', '/snapshots/version-five.sqlite', 'abc', 'sha256:fp',
 	3, 2, 1, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13);`
 
+const incompleteSkipWarning = "cannot compare this import with the previous store (its transactions, splits or accounts table is incomplete); the drop check was skipped"
+
+// previousStoreMissingSplits seeds home's store, then drops its splits table so the store opens but cannot be counted.
+func previousStoreMissingSplits(t *testing.T, home string) {
+	t.Helper()
+	previousStoreOf(t, home, 10, 10)
+	editStore(t, home, "DROP TABLE splits")
+}
+
+func Test_run_sync_skips_the_drop_check_when_the_previous_store_is_missing_a_checked_table(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreMissingSplits(t, home)
+	bundle := dropBundle(t, home, 3)
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	assert.Contains(t, stdout.String(), fmt.Sprintf("%-10s%s\n", "Drop", "not checked: the previous store could not be read"))
+	assert.Equal(t, "quarry: warning: "+incompleteSkipWarning+"\n", stderr.String())
+}
+
+func Test_run_sync_json_lists_the_drop_skipped_warning(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreMissingSplits(t, home)
+	bundle := dropBundle(t, home, 3)
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	var doc struct {
+		Warnings []string `json:"warnings"`
+		Store    struct {
+			Drop struct {
+				Compared bool `json:"compared"`
+			} `json:"drop"`
+		} `json:"store"`
+	}
+	require.NoError(t, json.Unmarshal(stdout.Bytes(), &doc))
+	assert.Equal(t, []string{incompleteSkipWarning}, doc.Warnings)
+	assert.False(t, doc.Store.Drop.Compared)
+}
+
+const latestDropAccepted = "SELECT CAST(drop_accepted AS VARCHAR) FROM import_runs ORDER BY started_at DESC LIMIT 1"
+
+func Test_run_sync_with_accept_drop_and_nothing_dropped_reports_none(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreOf(t, home, 1000, 900)
+	bundle := dropBundle(t, home, 900)
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--accept-drop"})
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	assert.Contains(t, stdout.String(), "Drop      none since the previous import\n")
+	assert.NotContains(t, stdout.String(), "ACCEPTED")
+	assert.Equal(t, []string{"false"}, storeTextRows(t, home, latestDropAccepted))
+}
+
+func Test_run_sync_after_an_accepted_drop_compares_with_the_store_it_built(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreOf(t, home, 1000, 800)
+	bundle := dropBundle(t, home, 800)
+	first, _, firstErr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--accept-drop"})
+	require.Equal(t, 0, first, firstErr.String())
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir})
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	assert.Contains(t, stdout.String(), "Drop      none since the previous import\n")
+	assert.Equal(t, []string{"false"}, storeTextRows(t, home, latestDropAccepted))
+}
+
+func Test_run_sync_with_accept_drop_still_refuses_a_balance_mismatch(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	storePath := storePathUnder(home)
+	previousStoreOf(t, home, 1000, 800)
+	march1 := day(2026, time.March, 1)
+	b := v9fixture.NewBuilder()
+	account := b.Account(v9fixture.AccountRow{Name: "Chequing", Type: "CHECKING", Currency: "CAD", Active: true})
+	for range 800 {
+		pk := b.Transaction(v9fixture.TransactionRow{Account: account, Amount: "1.00", PostedDate: &march1})
+		b.Entry(v9fixture.EntryRow{Parent: pk, Amount: "1.00"})
+	}
+	reconcileAccount(b, account, march1, "100.00", "100.01")
+	bundle := b.WriteBundle(t, filepath.Join(home, "Documents"))
+	before, err := os.ReadFile(storePath)
+	require.NoError(t, err)
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--accept-drop"})
+
+	assert.Equal(t, 1, exitCode)
+	assert.Contains(t, stdout.String(), "Drop      ACCEPTED since the previous import (--accept-drop)\n")
+	assert.Contains(t, stderr.String(), "validation failed: 1 of 1 account does not match Quicken's last reconciled balance; ")
+	assert.NotContains(t, stderr.String(), "--accept-drop")
+	after, err := os.ReadFile(storePath)
+	require.NoError(t, err)
+	assert.Equal(t, before, after)
+}
+
 func Test_run_sync_twice_over_a_version_5_store_carries_import_history_forward(t *testing.T) {
 	t.Parallel()
 	home := newTestHome(t)
@@ -769,7 +873,7 @@ func Test_run_sync_twice_over_a_version_5_store_carries_import_history_forward(t
 
 	assert.Equal(t, 0, first, firstErr.String())
 	assert.Equal(t, 0, second, secondErr.String())
-	assert.Empty(t, firstErr.String())
+	assert.Equal(t, "quarry: warning: cannot compare this import with the previous store (its transactions, splits or accounts table is incomplete); the drop check was skipped\n", firstErr.String())
 	assert.Empty(t, secondErr.String())
 	assert.Equal(t, map[string]string{"7": "/snapshots/version-five.sqlite", "8": "new run", "9": "new run"},
 		importRunQuery(t, home, "SELECT CAST(id AS VARCHAR), CASE WHEN id = 7 THEN snapshot_path ELSE 'new run' END FROM import_runs"))

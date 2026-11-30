@@ -453,7 +453,15 @@ func Test_sync_and_import_reports_a_failed_check_in_the_validation_refusal(t *te
 		cashTail        = "fix them in Quicken and run quarry sync, or run quarry sync --from %s after updating quarry"
 		singleShareTail = "quarry read the holding's transactions differently from Quicken, so run quarry sync --from %s after updating quarry"
 		pluralShareTail = "quarry read those holdings' transactions differently from Quicken, so run quarry sync --from %s after updating quarry"
+		dropTail        = "if that data was removed in Quicken on purpose, run quarry sync --from %s --accept-drop; otherwise restore it in Quicken and run quarry sync"
 	)
+	drop := func(tables ...string) store.DropCheck {
+		check := store.DropCheck{Compared: true}
+		for _, name := range tables {
+			check.Tables = append(check.Tables, store.TableDrop{Table: name, Previous: 1000, Now: 500})
+		}
+		return check
+	}
 	cases := []struct {
 		name       string
 		validation store.Validation
@@ -594,6 +602,68 @@ func Test_sync_and_import_reports_a_failed_check_in_the_validation_refusal(t *te
 				"1 of 145 holdings does not match Quicken's share count",
 			wantTail: cashTail,
 		},
+		{
+			name:       "transactions dropped",
+			validation: store.Validation{Drop: drop("transactions")},
+			wantClause: "transactions fell by more than 10% since the previous import",
+			wantTail:   dropTail,
+		},
+		{
+			name:       "transactions and splits dropped",
+			validation: store.Validation{Drop: drop("transactions", "splits")},
+			wantClause: "transactions and splits fell by more than 10% since the previous import",
+			wantTail:   dropTail,
+		},
+		{
+			name:       "accounts alone dropped",
+			validation: store.Validation{Drop: drop("accounts")},
+			wantClause: "accounts fell by more than 10% since the previous import",
+			wantTail:   dropTail,
+		},
+		{
+			name:       "transactions, splits and accounts dropped",
+			validation: store.Validation{Drop: drop("transactions", "splits", "accounts")},
+			wantClause: "transactions, splits and accounts fell by more than 10% since the previous import",
+			wantTail:   dropTail,
+		},
+		{
+			name: "a drop after a balance mismatch keeps the balance tail",
+			validation: store.Validation{
+				Balances: store.BalanceCheck{Checked: 3, Mismatched: []store.BalanceMismatch{{ID: "acct-1"}}},
+				Drop:     drop("transactions"),
+			},
+			wantClause: "1 of 3 accounts does not match Quicken's last reconciled balance and " +
+				"transactions fell by more than 10% since the previous import",
+			wantTail: cashTail,
+		},
+		{
+			name: "an accepted drop beside a balance mismatch leaves the drop out",
+			validation: store.Validation{
+				Balances: store.BalanceCheck{Checked: 3, Mismatched: []store.BalanceMismatch{{ID: "acct-1"}}},
+				Drop:     store.DropCheck{Tables: []store.TableDrop{{Table: "transactions"}}, Accepted: true},
+			},
+			wantClause: "1 of 3 accounts does not match Quicken's last reconciled balance",
+			wantTail:   cashTail,
+		},
+		{
+			name: "an accepted drop beside a share mismatch keeps the share-only tail",
+			validation: store.Validation{
+				Shares: store.ShareCheck{Checked: 145, Mismatched: []store.ShareMismatch{{AccountID: "acct-1"}}},
+				Drop:   store.DropCheck{Tables: []store.TableDrop{{Table: "splits"}}, Accepted: true},
+			},
+			wantClause: "1 of 145 holdings does not match Quicken's share count",
+			wantTail:   singleShareTail,
+		},
+		{
+			name: "a drop after a share mismatch keeps the share tail",
+			validation: store.Validation{
+				Shares: store.ShareCheck{Checked: 145, Mismatched: []store.ShareMismatch{{AccountID: "acct-1"}}},
+				Drop:   drop("splits"),
+			},
+			wantClause: "1 of 145 holdings does not match Quicken's share count and " +
+				"splits fell by more than 10% since the previous import",
+			wantTail: singleShareTail,
+		},
 	}
 
 	for _, c := range cases {
@@ -613,6 +683,108 @@ func Test_sync_and_import_reports_a_failed_check_in_the_validation_refusal(t *te
 			wantResult := result
 			wantResult.Path = storePath
 			assert.Equal(t, wantResult, *outcome.Store)
+			want := fmt.Sprintf("validation failed: %s; %s was not changed; each difference is listed on stdout; "+c.wantTail,
+				c.wantClause, homepath.Abbreviate(home, storePath), snapshotIDFromPath(outcome.Manifest.Snapshot.Path))
+			assert.Equal(t, want, err.Error())
+		})
+	}
+}
+
+func Test_with_accept_drop_passes_the_option_to_the_importer(t *testing.T) {
+	t.Parallel()
+	cases := []struct {
+		name string
+		opts []snapshot.Option
+		want store.ImportOptions
+	}{
+		{name: "unset", want: store.ImportOptions{}},
+		{name: "set", opts: []snapshot.Option{snapshot.WithAcceptDrop()}, want: store.ImportOptions{AcceptDrop: true}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bundle := v9fixture.OpenBundle(t, t.TempDir())
+			fake := &fakeImporter{result: store.Result{Built: true}}
+			srv := newImportServer(t, t.TempDir(), fake, c.opts...)
+
+			_, err := srv.SyncAndImport(t.Context(), bundle.Dir)
+
+			require.NoError(t, err)
+			assert.Equal(t, []store.ImportOptions{c.want}, fake.options)
+		})
+	}
+}
+
+func Test_validation_failed_refusal_names_the_earliest_date(t *testing.T) {
+	t.Parallel()
+	const (
+		cashTail        = "fix them in Quicken and run quarry sync, or run quarry sync --from %s after updating quarry"
+		singleShareTail = "quarry read the holding's transactions differently from Quicken, so run quarry sync --from %s after updating quarry"
+		dropTail        = "if that data was removed in Quicken on purpose, run quarry sync --from %s --accept-drop; otherwise restore it in Quicken and run quarry sync"
+	)
+	march1, april1 := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	moved := &store.EarliestDrop{Previous: march1, Now: &april1}
+	cases := []struct {
+		name       string
+		validation store.Validation
+		wantClause string
+		wantTail   string
+	}{
+		{
+			name:       "the earliest date alone keeps the drop-only tail",
+			validation: store.Validation{Drop: store.DropCheck{Earliest: moved}},
+			wantClause: "the earliest transaction moved from 2026-03-01 to 2026-04-01",
+			wantTail:   dropTail,
+		},
+		{
+			name: "tables and the earliest date join with and",
+			validation: store.Validation{Drop: store.DropCheck{
+				Tables: []store.TableDrop{{Table: "transactions"}}, Earliest: moved,
+			}},
+			wantClause: "transactions fell by more than 10% since the previous import and " +
+				"the earliest transaction moved from 2026-03-01 to 2026-04-01",
+			wantTail: dropTail,
+		},
+		{
+			name:       "an import with no transactions",
+			validation: store.Validation{Drop: store.DropCheck{Earliest: &store.EarliestDrop{Previous: march1}}},
+			wantClause: "the import has no transactions, where the previous one started 2026-03-01",
+			wantTail:   dropTail,
+		},
+		{
+			name: "the earliest date beside a balance mismatch keeps the cash tail",
+			validation: store.Validation{
+				Balances: store.BalanceCheck{Checked: 3, Mismatched: []store.BalanceMismatch{{ID: "acct-1"}}},
+				Drop:     store.DropCheck{Earliest: moved},
+			},
+			wantClause: "1 of 3 accounts does not match Quicken's last reconciled balance and " +
+				"the earliest transaction moved from 2026-03-01 to 2026-04-01",
+			wantTail: cashTail,
+		},
+		{
+			name: "the earliest date beside a share mismatch keeps the share tail",
+			validation: store.Validation{
+				Shares: store.ShareCheck{Checked: 145, Mismatched: []store.ShareMismatch{{AccountID: "acct-1"}}},
+				Drop:   store.DropCheck{Earliest: moved},
+			},
+			wantClause: "1 of 145 holdings does not match Quicken's share count and " +
+				"the earliest transaction moved from 2026-03-01 to 2026-04-01",
+			wantTail: singleShareTail,
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			bundle := v9fixture.OpenBundle(t, t.TempDir())
+			home := t.TempDir()
+			fake := &fakeImporter{result: store.Result{Validation: c.validation}, err: store.ErrValidationFailed}
+			srv := newImportServer(t, home, fake)
+
+			outcome, err := srv.SyncAndImport(t.Context(), bundle.Dir)
+
+			require.ErrorIs(t, err, store.ErrValidationFailed)
+			storePath := filepath.Join(home, "quarry", "quarry.duckdb")
 			want := fmt.Sprintf("validation failed: %s; %s was not changed; each difference is listed on stdout; "+c.wantTail,
 				c.wantClause, homepath.Abbreviate(home, storePath), snapshotIDFromPath(outcome.Manifest.Snapshot.Path))
 			assert.Equal(t, want, err.Error())
@@ -1165,6 +1337,63 @@ func Test_outcome_lists_the_fetch_warning_after_the_carry_warning(t *testing.T) 
 			assert.Equal(t, want, outcome.WarningsAbsolute())
 		})
 	}
+}
+
+func Test_outcome_lists_the_drop_skipped_warning_after_the_carry_warnings(t *testing.T) {
+	t.Parallel()
+	drop := store.DropCheck{Fault: &store.OpenError{Fault: store.OpenFaultNotDuckDB}}
+	cases := []struct {
+		name   string
+		result store.Result
+		want   []string
+	}{
+		{
+			name:   "alone",
+			result: store.Result{Built: true, Validation: store.Validation{Drop: drop}},
+			want:   []string{dropSkippedLine("the file is not a DuckDB database")},
+		},
+		{
+			name: "after the combined carry warning and before the fetch warning",
+			result: store.Result{
+				Built:           true,
+				StoreUnreadable: true,
+				HistoryFault:    &store.OpenError{Fault: store.OpenFaultNotDuckDB},
+				Rates:           fetchFailed(),
+				Validation:      store.Validation{Drop: drop},
+			},
+			want: []string{
+				combinedCarryLine("the file is not a DuckDB database"),
+				dropSkippedLine("the file is not a DuckDB database"),
+				nothingStoredLine(fetchReason),
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			t.Parallel()
+			srv := newImportServer(t, t.TempDir(), &fakeImporter{result: c.result})
+
+			outcome, err := syncBundle(t, srv)
+
+			require.NoError(t, err)
+			assert.Equal(t, c.want, outcome.Warnings())
+			assert.Equal(t, c.want, outcome.WarningsAbsolute())
+		})
+	}
+}
+
+func Test_outcome_has_no_drop_skipped_warning_when_the_previous_store_was_read(t *testing.T) {
+	t.Parallel()
+	srv := newImportServer(t, t.TempDir(), &fakeImporter{result: store.Result{
+		Built: true, Validation: store.Validation{Drop: store.DropCheck{Compared: true}},
+	}})
+
+	outcome, err := syncBundle(t, srv)
+
+	require.NoError(t, err)
+	assert.True(t, outcome.Store.Built)
+	assert.Empty(t, outcome.Warnings())
 }
 
 func Test_outcome_lists_every_warning_in_the_ruled_order(t *testing.T) {

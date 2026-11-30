@@ -2,6 +2,7 @@ package importer
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"maps"
 	"time"
@@ -51,15 +52,11 @@ func NewServer(opts ...Option) *Server {
 	return srv
 }
 
-// Import maps snap.Path's v9 database into quarry's schema, validates
-// the mapped rows, and writes them, with one import_runs row describing
-// the build, through the configured Store only once every check passes.
-// It returns an *UnmappableError naming the first-ordered class's first
-// offender when one or more values cannot be mapped to quarry's schema, or
-// store.ErrValidationFailed with Result.Built false, never calling Replace,
-// when the balance, split-sum or share-count gate finds a mismatch. A share
-// check that cannot run returns its error, also without calling Replace.
-func (srv *Server) Import(ctx context.Context, snap store.SnapshotRef) (store.Result, error) {
+// Import maps snap.Path's v9 database into quarry's schema, validates it and,
+// only once every check passes, writes it with one import_runs row. It returns an
+// *UnmappableError for an unmappable value, or store.ErrValidationFailed (Built false,
+// no Replace) on a mismatch; opts.AcceptDrop lets a drop through, nothing else.
+func (srv *Server) Import(ctx context.Context, snap store.SnapshotRef, opts store.ImportOptions) (store.Result, error) {
 	startedAt := time.Now().UTC()
 	src, err := srv.open(ctx, snap.Path)
 	if err != nil {
@@ -175,6 +172,16 @@ func (srv *Server) Import(ctx context.Context, snap store.SnapshotRef) (store.Re
 	}
 	shares.Mismatched = describeShareMismatches(rows, shares.Mismatched)
 	validation.Shares = shares
+	// A previous store that cannot be read leaves the drop not compared; the build goes on.
+	prev, err := srv.store.ReadPrevious(ctx)
+	if err == nil {
+		validation.Drop = checkDrop(prev, counts, earliestDate(transactions))
+		validation.Drop.Accepted = opts.AcceptDrop && (len(validation.Drop.Tables) > 0 || validation.Drop.Earliest != nil)
+	} else {
+		if fault, ok := errors.AsType[*store.OpenError](err); ok {
+			validation.Drop.Fault = fault
+		}
+	}
 	if validation.Failed() {
 		return store.Result{Built: false, Counts: counts, Validation: validation}, store.ErrValidationFailed
 	}
@@ -206,5 +213,6 @@ func newImportRun(startedAt time.Time, snap store.SnapshotRef, counts store.Coun
 		InvestmentAccounts:      v.Balances.InvestmentAccounts,
 		TransfersPaired:         v.Transfers.Paired,
 		TransfersCrossCurrency:  v.Transfers.CrossCurrency,
+		DropAccepted:            v.Drop.Accepted,
 	}
 }

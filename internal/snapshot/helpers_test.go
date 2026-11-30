@@ -376,14 +376,16 @@ func newServer(t *testing.T, snapshotsDir string, opts ...snapshot.Option) *snap
 // set, after calling cancel when interrupt is set.
 type fakeImporter struct {
 	calls     []store.SnapshotRef
+	options   []store.ImportOptions
 	result    store.Result
 	err       error
 	interrupt bool
 	cancel    context.CancelFunc
 }
 
-func (f *fakeImporter) Import(_ context.Context, snap store.SnapshotRef) (store.Result, error) {
+func (f *fakeImporter) Import(_ context.Context, snap store.SnapshotRef, opts store.ImportOptions) (store.Result, error) {
 	f.calls = append(f.calls, snap)
+	f.options = append(f.options, opts)
 	if f.interrupt {
 		f.cancel()
 	}
@@ -433,6 +435,10 @@ func findingsRestartLine(reason string) string {
 
 func combinedCarryLine(reason string) string {
 	return "cannot carry import history, findings or exchange rates forward from the previous store (" + reason + "); all three start again with this sync"
+}
+
+func dropSkippedLine(reason string) string {
+	return "cannot compare this import with the previous store (" + reason + "); the drop check was skipped"
 }
 
 func ratesRestartLine(reason string) string {

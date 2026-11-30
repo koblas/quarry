@@ -138,10 +138,11 @@ func Test_run_writes_a_verified_snapshot_and_reports_success(t *testing.T) {
 
 	art := readSyncArtifacts(t, home)
 	want := art.head(t, home, bundle.Dir, "2 accounts") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", abbreviated(t, art.storePath, home),
 		"Rows", "0 transactions, 0 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "no accounts to check; 2 never reconciled",
 		"Splits", "no transactions to check",
 		"Shares", "no holdings to check",
@@ -289,9 +290,42 @@ func Test_run_reports_the_store_result_alongside_the_manifest_as_json(t *testing
 			]
 		},
 		"findings": {"open": 4, "ignored": 0, "fixed": 0, "new": 4, "newly_fixed": 0},
-		"rates": {"first": "2026-01-02", "last": "2026-01-02", "added": 1, "fetch_error": null}
+		"rates": {"first": "2026-01-02", "last": "2026-01-02", "added": 1, "fetch_error": null},
+		"drop": {"compared": false, "accepted": false, "tables": [], "earliest_transaction": null}
 	}`, storePathUnder(home), chequingPK, savingsPK, missingLeg, namedLeg, savingsPK, noMatchLeg)
 	assert.JSONEq(t, wantStore, string(parsed["store"]))
+}
+
+func Test_run_sync_json_reports_a_refused_drop(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreOf(t, home, 1000, 800)
+	bundle := dropBundle(t, home, 800)
+
+	exitCode, stdout, _ := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--json"})
+
+	assert.Equal(t, 1, exitCode)
+	parsed := mustJSONFields(t, stdout.Bytes())
+	store := mustJSONFields(t, parsed["store"])
+	assert.JSONEq(t, "false", string(store["built"]))
+	assert.JSONEq(t,
+		`{"compared": true, "accepted": false, "tables": [{"table": "transactions", "previous": 1000, "now": 800}], "earliest_transaction": null}`,
+		string(store["drop"]))
+}
+
+func Test_run_sync_json_reports_an_accepted_drop(t *testing.T) {
+	t.Parallel()
+	home := newTestHome(t)
+	previousStoreOf(t, home, 1000, 800)
+	bundle := dropBundle(t, home, 800)
+
+	exitCode, stdout, stderr := runCaptureIn(context.Background(), home, []string{"sync", "--quicken", bundle.Dir, "--accept-drop", "--json"})
+
+	require.Equal(t, 0, exitCode, stderr.String())
+	store := mustJSONFields(t, mustJSONFields(t, stdout.Bytes())["store"])
+	assert.JSONEq(t,
+		`{"compared": true, "accepted": true, "tables": [{"table": "transactions", "previous": 1000, "now": 800}], "earliest_transaction": null}`,
+		string(store["drop"]))
 }
 
 // Once the build was reached, a failed validation still writes the --json document
@@ -482,7 +516,7 @@ func Test_run_reports_extra_schema_only_as_a_warning(t *testing.T) {
 	want := art.head(t, home, bundle.Dir, "1 account") + fmt.Sprintf(
 		"%-10s%s\n"+
 			"  + table   %s\n  + column  %s.%s\n  + column  %s.%s\n"+
-			"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+			"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch+", "+
 			"plus 1 table and 2 columns not in it",
 		v9fixture.ExtraSchemaAddedTable,
@@ -490,6 +524,7 @@ func Test_run_reports_extra_schema_only_as_a_warning(t *testing.T) {
 		v9fixture.ExtraSchemaAddedColumnTable2, v9fixture.ExtraSchemaAddedColumn2,
 		"Store", abbreviated(t, art.storePath, home),
 		"Rows", "0 transactions, 0 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "no accounts to check; 1 never reconciled",
 		"Splits", "no transactions to check",
 		"Shares", "no holdings to check",
@@ -653,10 +688,11 @@ func Test_run_checks_balances_and_split_sums_before_swapping_the_store_in(t *tes
 	storePath := art.storePath
 
 	want := art.head(t, home, bundle.Dir, "5 accounts") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", abbreviated(t, storePath, home),
 		"Rows", "4 transactions, 4 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "3 accounts match Quicken's last reconciled balance; 1 never reconciled and 1 investment account's cash not checked",
 		"Splits", "all 4 transactions equal the sum of their splits",
 		"Shares", "no holdings to check",
@@ -709,10 +745,11 @@ func Test_run_refuses_a_balance_mismatch_and_leaves_no_store(t *testing.T) {
 	label := "Chequing (CAD)"
 	row := mismatchRow(len(label)+2, len("100.00"), len("100.01"), len("-0.01"), label, "2026-03-01", "100.00", "100.01", "-0.01")
 	wantStdout := art.head(t, home, bundle.Dir, "2 accounts") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", "NOT BUILT (no store at "+abbreviated(t, storePath, home)+" yet)",
 		"Rows", "2 transactions, 2 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "DIFFER for 1 of 2 accounts",
 		row,
 		"Splits", "all 2 transactions equal the sum of their splits",
@@ -764,10 +801,11 @@ func Test_run_leaves_the_previous_store_byte_identical_after_a_failing_sync(t *t
 
 	// Sorted by account name (byte order): Savings, US Chequing, Visa Infinite.
 	wantStdout := art.head(t, home, bundle.Dir, "3 accounts") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%s\n%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%s\n%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", "NOT REBUILT ("+abbreviated(t, storePath, home)+" unchanged)",
 		"Rows", "3 transactions, 3 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: the previous store could not be read",
 		"Balances", "DIFFER for 3 of 3 accounts",
 		mismatchRow(labelWidth, quarryWidth, quickenWidth, diffWidth,
 			"Savings (CAD, inactive)", "2026-01-15", "50.00", "60.00", "-10.00"),
@@ -815,10 +853,11 @@ func Test_run_lists_mismatched_splits_in_the_failed_validation_stdout_block(t *t
 	storePath := art.storePath
 
 	wantStdout := art.head(t, home, bundle.Dir, "1 account") + fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%s\n%-10s%s\n%-10s%s\n",
 		"Schema", referenceMatch,
 		"Store", "NOT BUILT (no store at "+abbreviated(t, storePath, home)+" yet)",
 		"Rows", "2 transactions, 2 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "1 account matches Quicken's last reconciled balance",
 		"Splits", "DIFFER for 1 of 2 transactions",
 		"  ! 2024-03-02  Visa Infinite (CAD)  (no payee)  amount -212.40  splits -202.40",

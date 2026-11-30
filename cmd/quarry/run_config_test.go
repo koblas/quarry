@@ -42,6 +42,8 @@ const (
 
 	combinedCarryWarning = "cannot carry import history, findings or exchange rates forward from the previous store (the file is not a DuckDB database); " +
 		"all three start again with this sync"
+
+	dropSkippedWarning = "cannot compare this import with the previous store (the file is not a DuckDB database); the drop check was skipped"
 )
 
 // badConfigValue is a config file one value of which a command refuses, and the refusal's line before the fix hint.
@@ -517,7 +519,8 @@ func Test_run_sync_warns_about_unknown_config_keys_before_its_own_warnings(t *te
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key snapshot.keep; quarry ignores it\n"+
-		"quarry: warning: "+combinedCarryWarning+"\n",
+		"quarry: warning: "+combinedCarryWarning+"\n"+
+		"quarry: warning: "+dropSkippedWarning+"\n",
 		stderr.String())
 }
 
@@ -532,7 +535,8 @@ func Test_run_sync_warns_about_a_config_key_that_differs_from_a_known_one_only_i
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key Snapshots; quarry ignores it\n"+
-		"quarry: warning: "+combinedCarryWarning+"\n",
+		"quarry: warning: "+combinedCarryWarning+"\n"+
+		"quarry: warning: "+dropSkippedWarning+"\n",
 		stderr.String())
 }
 
@@ -553,6 +557,7 @@ func Test_run_sync_json_lists_config_warnings_before_its_own_without_the_prefix(
 	assert.Equal(t, []string{
 		configPath(home) + ": unknown key snapshot.keep; quarry ignores it",
 		combinedCarryWarning,
+		dropSkippedWarning,
 	}, doc.Warnings)
 }
 
@@ -573,6 +578,7 @@ func Test_run_sync_json_lists_the_history_warning_after_the_config_warning_witho
 	assert.Equal(t, []string{
 		configPath(home) + ": unknown key snapshot.keep; quarry ignores it",
 		combinedCarryWarning,
+		dropSkippedWarning,
 	}, doc.Warnings)
 }
 
@@ -587,7 +593,8 @@ func Test_run_sync_quotes_an_unknown_config_key_that_is_not_a_bare_key(t *testin
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: "+configShown+": unknown key \"snapshots.keep\"; quarry ignores it\n"+
-		"quarry: warning: "+combinedCarryWarning+"\n",
+		"quarry: warning: "+combinedCarryWarning+"\n"+
+		"quarry: warning: "+dropSkippedWarning+"\n",
 		stderr.String())
 }
 
@@ -608,6 +615,7 @@ func Test_run_sync_json_lists_a_quoted_unknown_config_key_without_the_prefix(t *
 	assert.Equal(t, []string{
 		configPath(home) + ": unknown key \"a\\nb\"; quarry ignores it",
 		combinedCarryWarning,
+		dropSkippedWarning,
 	}, doc.Warnings)
 }
 

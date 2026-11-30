@@ -421,7 +421,7 @@ func Test_run_sync_prints_the_combined_carry_line_then_the_fetch_warning(t *test
 	exitCode, stdout, stderr := fetchAfterUnreadableStore(t)
 
 	require.Equal(t, 0, exitCode, stderr)
-	assert.Equal(t, warningPrefix+combinedCarryWarning+"\n"+warningPrefix+noRatesPrefix+cannotReach+nothingStoredTail+"\n", stderr)
+	assert.Equal(t, warningPrefix+combinedCarryWarning+"\n"+warningPrefix+dropSkippedWarning+"\n"+warningPrefix+noRatesPrefix+cannotReach+nothingStoredTail+"\n", stderr)
 	assert.Contains(t, strings.Split(stdout, "\n"), notFetchedLine)
 }
 
@@ -430,7 +430,7 @@ func Test_run_sync_json_lists_the_combined_carry_line_then_the_fetch_warning(t *
 	exitCode, stdout, stderr := fetchAfterUnreadableStore(t, "--json")
 
 	require.Equal(t, 0, exitCode, stderr)
-	assert.Equal(t, []string{combinedCarryWarning, noRatesPrefix + cannotReach + nothingStoredTail}, decodeFetchSyncDoc(t, stdout).Warnings)
+	assert.Equal(t, []string{combinedCarryWarning, dropSkippedWarning, noRatesPrefix + cannotReach + nothingStoredTail}, decodeFetchSyncDoc(t, stdout).Warnings)
 }
 
 // fetchWithRefusedPrune syncs a bundle through an unreachable bank while the oldest of a full snapshots folder

@@ -47,6 +47,7 @@ type Server struct {
 	ignore      []string
 	readTime    func(store.FindingList) []finding.State
 	resolver    EntityResolver
+	acceptDrop  bool
 }
 
 // Option configures a Server built by NewServer.
@@ -146,6 +147,12 @@ func WithIgnore(ids []string) Option {
 // no build records; SyncAndImport and ImportFrom count them with the stored ones, never as new.
 func WithReadTimeFindings(states func(store.FindingList) []finding.State) Option {
 	return func(s *Server) { s.readTime = states }
+}
+
+// WithAcceptDrop lets SyncAndImport and ImportFrom build a store whose tables or earliest transaction
+// dropped since the previous import; every other validation check still refuses.
+func WithAcceptDrop() Option {
+	return func(s *Server) { s.acceptDrop = true }
 }
 
 // NewServer builds a Server from opts.

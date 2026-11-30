@@ -10,7 +10,7 @@ Correctness is defined as matching Quicken: every account's balance in `quarry` 
 
 - Per-account balance reconciliation against the balances Quicken itself stores, at the latest date and at each reconciled statement date. (not built: #52)
 - Splits sum to their transaction; every transfer has a matching counterpart (or is flagged as one-sided).
-- Row counts and date ranges compared with the previous import; a large unexplained drop fails the sync. (not built: #53)
+- Row counts and date ranges compared with the previous import; a large unexplained drop fails the sync: transactions, splits or accounts falling by more than 10% and at least 50 rows, or the earliest transaction moving more than 30 days later. `quarry sync --accept-drop` lets one expected drop through. Rules and copy: [components.md, Drop check](components.md#drop-check-against-the-previous-import). <!-- from: import-drift-check -->
 - Investment accounts: share counts per security match Quicken's holdings.
 
 **Development tests**

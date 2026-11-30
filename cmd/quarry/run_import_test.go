@@ -88,7 +88,7 @@ func Test_run_imports_the_quicken_data_into_a_new_store(t *testing.T) {
 	storePath := filepath.Join(home, "Library", "Application Support", "quarry", "quarry.duckdb")
 
 	want := fmt.Sprintf(
-		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s, 2 accounts\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
+		"%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s, 2 accounts\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n%-10s%s\n",
 		"Snapshot", abbreviated(t, snapshotPath, home),
 		"Manifest", abbreviated(t, manifestPath, home),
 		"Source", abbreviated(t, bundle.Dir, home),
@@ -97,6 +97,7 @@ func Test_run_imports_the_quicken_data_into_a_new_store(t *testing.T) {
 		"Schema", "matches reference hardkoded/quicken-skills@752107b+quarry.2 (82 tables, 1,838 columns)",
 		"Store", abbreviated(t, storePath, home),
 		"Rows", "2 transactions, 4 splits, 0 transfers, 2 payees, 2 categories, 2 tags; 0 investment transactions, 0 securities, 0 prices",
+		"Drop", "not checked: no previous store",
 		"Balances", "no accounts to check; 2 never reconciled",
 		"Splits", "all 2 transactions equal the sum of their splits",
 		"Shares", "no holdings to check",
@@ -278,7 +279,8 @@ func Test_run_sync_from_warns_and_restarts_history_when_the_previous_store_is_no
 
 	require.Equal(t, 0, exitCode, stderr.String())
 	assert.Equal(t, "quarry: warning: cannot carry import history, findings or exchange rates forward from the previous store (the file is not a DuckDB database); "+
-		"all three start again with this sync\n", stderr.String())
+		"all three start again with this sync\n"+
+		"quarry: warning: "+dropSkippedWarning+"\n", stderr.String())
 	assert.Equal(t, map[string]string{"1": manifestSHA256(t, manifest)}, importRunQuery(t, home, "SELECT CAST(id AS VARCHAR), snapshot_sha256 FROM import_runs"))
 }
 

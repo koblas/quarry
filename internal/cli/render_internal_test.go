@@ -6,6 +6,7 @@ package cli
 import (
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/koblas/quarry/internal/finding"
 	"github.com/koblas/quarry/internal/snapshot"
@@ -284,12 +285,126 @@ func Test_renderStore_renders_the_store_rows_balances_splits_shares_and_transfer
 
 	assert.Equal(t, "Store     ~/Library/Application Support/quarry/quarry.duckdb\n"+
 		"Rows      1 transaction, 0 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices\n"+
+		"Drop      not checked: no previous store\n"+
 		"Balances  1 account matches Quicken's last reconciled balance\n"+
 		"Splits    the 1 transaction equals the sum of its splits\n"+
 		"Shares    2 holdings match Quicken's share counts\n"+
 		"Transfers 2 paired\n"+
 		"Findings  none open\n"+
 		"Rates     none (the Bank of Canada has no rates for your transaction dates)\n", got)
+}
+
+func Test_writeDropLine_renders_each_variant(t *testing.T) {
+	laterApril := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	laterJune := time.Date(2005, 6, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		check store.DropCheck
+		want  string
+	}{
+		{name: "no previous store", check: store.DropCheck{}, want: "Drop      not checked: no previous store\n"},
+		{
+			name:  "previous store could not be read",
+			check: store.DropCheck{Fault: &store.OpenError{Fault: store.OpenFaultOther, Path: "quarry.duckdb"}},
+			want:  "Drop      not checked: the previous store could not be read\n",
+		},
+		{name: "compared and passed", check: store.DropCheck{Compared: true}, want: "Drop      none since the previous import\n"},
+		{
+			name: "one table fell",
+			check: store.DropCheck{Compared: true, Tables: []store.TableDrop{
+				{Table: "transactions", Previous: 1000, Now: 800},
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! transactions  previous 1,000  now 800  fell 200 (20.0%)\n",
+		},
+		{
+			name: "accepted drop lists its rows",
+			check: store.DropCheck{Compared: true, Accepted: true, Tables: []store.TableDrop{
+				{Table: "transactions", Previous: 1000, Now: 800},
+			}},
+			want: "Drop      ACCEPTED since the previous import (--accept-drop)\n" +
+				"  ! transactions  previous 1,000  now 800  fell 200 (20.0%)\n",
+		},
+		{
+			name: "two tables align labels and numbers",
+			check: store.DropCheck{Compared: true, Tables: []store.TableDrop{
+				{Table: "transactions", Previous: 12000, Now: 900},
+				{Table: "splits", Previous: 400, Now: 100},
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! transactions  previous 12,000  now 900  fell 11,100 (92.5%)\n" +
+				"  ! splits        previous    400  now 100  fell    300 (75.0%)\n",
+		},
+		{
+			name: "percent rounds up, not to nearest",
+			check: store.DropCheck{Compared: true, Tables: []store.TableDrop{
+				{Table: "accounts", Previous: 1000, Now: 899},
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! accounts  previous 1,000  now 899  fell 101 (10.1%)\n",
+		},
+		{
+			name: "a fraction under a tenth rounds up",
+			check: store.DropCheck{Compared: true, Tables: []store.TableDrop{
+				{Table: "accounts", Previous: 3000, Now: 2000},
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! accounts  previous 3,000  now 2,000  fell 1,000 (33.4%)\n",
+		},
+		{
+			name: "earliest date alone",
+			check: store.DropCheck{Compared: true, Earliest: &store.EarliestDrop{
+				Previous: time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC), Now: &laterApril,
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! earliest transaction  previous 2026-03-01  now 2026-04-01  later by 31 days\n",
+		},
+		{
+			name: "tables and the date align to the widest label",
+			check: store.DropCheck{
+				Compared: true,
+				Tables:   []store.TableDrop{{Table: "splits", Previous: 400, Now: 100}},
+				Earliest: &store.EarliestDrop{Previous: time.Date(2001, 3, 4, 0, 0, 0, 0, time.UTC), Now: &laterJune},
+			},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! splits                previous 400  now 100  fell 300 (75.0%)\n" +
+				"  ! earliest transaction  previous 2001-03-04  now 2005-06-01  later by 1,550 days\n",
+		},
+		{
+			name: "no transactions now",
+			check: store.DropCheck{Compared: true, Earliest: &store.EarliestDrop{
+				Previous: time.Date(2001, 3, 4, 0, 0, 0, 0, time.UTC),
+			}},
+			want: "Drop      TOO LARGE since the previous import\n" +
+				"  ! earliest transaction  previous 2001-03-04  now none\n",
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var b strings.Builder
+
+			writeDropLine(&b, c.check)
+
+			assert.Equal(t, c.want, b.String())
+		})
+	}
+}
+
+func Test_renderStoreFailure_prints_the_drop_line_after_rows(t *testing.T) {
+	result := store.Result{
+		Path: "/Users/dave/quarry.duckdb",
+		Validation: store.Validation{Drop: store.DropCheck{Compared: true, Tables: []store.TableDrop{
+			{Table: "transactions", Previous: 1000, Now: 800},
+		}}},
+	}
+
+	got := renderStoreFailure(result, true, "/Users/dave")
+
+	assert.Contains(t, got, "tags; 0 investment transactions, 0 securities, 0 prices\n"+
+		"Drop      TOO LARGE since the previous import\n"+
+		"  ! transactions  previous 1,000  now 800  fell 200 (20.0%)\n"+
+		"Balances  ")
 }
 
 func Test_renderStore_ends_with_the_rates_line(t *testing.T) {
@@ -696,6 +811,7 @@ func Test_renderStoreFailure(t *testing.T) {
 
 		assert.Equal(t, "Store     NOT REBUILT (~/Library/Application Support/quarry/quarry.duckdb unchanged)\n"+
 			"Rows      0 transactions, 0 splits, 0 transfers, 0 payees, 0 categories, 0 tags; 0 investment transactions, 0 securities, 0 prices\n"+
+			"Drop      not checked: no previous store\n"+
 			"Balances  DIFFER for 1 of 2 accounts\n"+
 			"  ! Chequing (CAD)  2026-08-31  quarry 1.00  Quicken 2.00  difference -1.00\n"+
 			"Splits    all 5 transactions equal the sum of their splits\n"+

@@ -351,6 +351,8 @@ type ImportRun struct {
 	InvestmentAccounts      int
 	TransfersPaired         int
 	TransfersCrossCurrency  int
+	// DropAccepted is true when the build went through on --accept-drop with a drop to accept.
+	DropAccepted bool
 }
 
 // Status is what a built store says about itself: its path, the format and
@@ -528,12 +530,55 @@ type Validation struct {
 	Splits    SplitCheck
 	Shares    ShareCheck
 	Transfers TransferCheck
+	Drop      DropCheck
 }
 
-// Failed reports whether the balance, split-sum or share-count check found a
-// mismatch. Transfers never fail a build: a one-sided leg is stored, not refused.
+// PreviousImport is the row counts of the store a build would replace; Found
+// is false when there is no such store.
+type PreviousImport struct {
+	Found                          bool
+	Transactions, Splits, Accounts int
+	// Earliest is the earliest transaction date; nil when the store has none.
+	Earliest *time.Time
+}
+
+// DropCheck is the result of comparing a build's row counts with the store it
+// would replace. Compared is false when there was nothing to compare with.
+type DropCheck struct {
+	Compared bool
+	Tables   []TableDrop
+	// Earliest is set when the earliest transaction moved too far later.
+	Earliest *EarliestDrop
+	// Fault is why the previous store could not be read; nil when it was read or absent.
+	Fault *OpenError
+	// Accepted is true when the drop was let through by --accept-drop: Tables or Earliest is non-empty and no longer fails the build.
+	Accepted bool
+}
+
+// ImportOptions are the per-build switches Import takes; AcceptDrop lets a drop against the previous store through.
+type ImportOptions struct {
+	AcceptDrop bool
+}
+
+// EarliestDrop is a jump of the earliest transaction date; Now is nil when the
+// new import has no transactions.
+type EarliestDrop struct {
+	Previous time.Time
+	Now      *time.Time
+}
+
+// TableDrop is one checked table that fell past the threshold.
+type TableDrop struct {
+	Table    string
+	Previous int
+	Now      int
+}
+
+// Failed reports whether the balance, split-sum, share-count or drop check found a
+// mismatch; an accepted drop does not count. Transfers never fail a build: a one-sided leg is stored, not refused.
 func (v Validation) Failed() bool {
-	return len(v.Balances.Mismatched) > 0 || len(v.Splits.Mismatched) > 0 || len(v.Shares.Mismatched) > 0
+	return len(v.Balances.Mismatched) > 0 || len(v.Splits.Mismatched) > 0 || len(v.Shares.Mismatched) > 0 ||
+		(!v.Drop.Accepted && (len(v.Drop.Tables) > 0 || v.Drop.Earliest != nil))
 }
 
 // BalanceCheck is the balance gate's result across every non-investment

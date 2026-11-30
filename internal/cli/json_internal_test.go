@@ -148,13 +148,80 @@ func Test_renderJSON_encodes_no_rates_as_nulls_and_an_unbuilt_store_as_null(t *t
 	assert.Contains(t, string(unbuiltData), `"rates": null`)
 }
 
-func Test_renderJSON_ends_the_store_object_with_rates(t *testing.T) {
+func Test_renderJSON_ends_the_store_object_with_rates_then_drop(t *testing.T) {
 	built := store.Result{Path: "/store", Built: true}
 
 	data, err := renderJSON(snapshot.Outcome{Store: &built}, nil)
 
 	require.NoError(t, err)
-	assert.Equal(t, []string{"path", "built", "rows", "balances", "splits", "shares", "transfers", "findings", "rates"}, storeKeys(t, data))
+	assert.Equal(t, []string{"path", "built", "rows", "balances", "splits", "shares", "transfers", "findings", "rates", "drop"}, storeKeys(t, data))
+}
+
+func Test_renderJSON_encodes_the_drop(t *testing.T) {
+	prev := time.Date(2026, 3, 1, 0, 0, 0, 0, time.UTC)
+	now := time.Date(2026, 4, 1, 0, 0, 0, 0, time.UTC)
+	cases := []struct {
+		name  string
+		check store.DropCheck
+		want  map[string]any
+	}{
+		{
+			name:  "not compared",
+			check: store.DropCheck{},
+			want:  map[string]any{"compared": false, "accepted": false, "tables": []any{}, "earliest_transaction": nil},
+		},
+		{
+			name:  "compared with nothing dropped",
+			check: store.DropCheck{Compared: true},
+			want:  map[string]any{"compared": true, "accepted": false, "tables": []any{}, "earliest_transaction": nil},
+		},
+		{
+			name:  "tables only",
+			check: store.DropCheck{Compared: true, Tables: []store.TableDrop{{Table: "transactions", Previous: 1000, Now: 800}}},
+			want: map[string]any{
+				"compared": true, "accepted": false, "earliest_transaction": nil,
+				"tables": []any{map[string]any{"table": "transactions", "previous": float64(1000), "now": float64(800)}},
+			},
+		},
+		{
+			name: "accepted drop",
+			check: store.DropCheck{
+				Compared: true, Accepted: true,
+				Tables: []store.TableDrop{{Table: "transactions", Previous: 1000, Now: 800}},
+			},
+			want: map[string]any{
+				"compared": true, "accepted": true, "earliest_transaction": nil,
+				"tables": []any{map[string]any{"table": "transactions", "previous": float64(1000), "now": float64(800)}},
+			},
+		},
+		{
+			name:  "earliest with no transactions now",
+			check: store.DropCheck{Compared: true, Earliest: &store.EarliestDrop{Previous: prev}},
+			want: map[string]any{
+				"compared": true, "accepted": false, "tables": []any{},
+				"earliest_transaction": map[string]any{"previous": "2026-03-01", "now": nil},
+			},
+		},
+		{
+			name:  "earliest with both dates",
+			check: store.DropCheck{Compared: true, Earliest: &store.EarliestDrop{Previous: prev, Now: &now}},
+			want: map[string]any{
+				"compared": true, "accepted": false, "tables": []any{},
+				"earliest_transaction": map[string]any{"previous": "2026-03-01", "now": "2026-04-01"},
+			},
+		},
+	}
+
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			result := store.Result{Path: "/store", Validation: store.Validation{Drop: c.check}}
+
+			data, err := renderJSON(snapshot.Outcome{Store: &result}, nil)
+
+			require.NoError(t, err)
+			assert.Equal(t, c.want, storeField(t, data, "drop"))
+		})
+	}
 }
 
 func Test_renderJSON_reports_the_shares_checked_with_an_empty_mismatched_array(t *testing.T) {

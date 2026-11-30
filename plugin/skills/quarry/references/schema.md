@@ -171,6 +171,7 @@ each one's status.
 | `prices_rows` | `BIGINT` |
 | `investment_transactions_rows` | `BIGINT` |
 | `shares_checked` | `BIGINT` |
+| `drop_accepted` | `BOOLEAN` |
 
 ### investment_transactions
 

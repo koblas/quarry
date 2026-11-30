@@ -24,7 +24,7 @@ type presenceImporter struct {
 	present []bool
 }
 
-func (p *presenceImporter) Import(context.Context, store.SnapshotRef) (store.Result, error) {
+func (p *presenceImporter) Import(context.Context, store.SnapshotRef, store.ImportOptions) (store.Result, error) {
 	for _, path := range p.paths {
 		_, err := os.Stat(path)
 		p.present = append(p.present, err == nil)
@@ -647,7 +647,7 @@ type reshapingImporter struct {
 	reshape func(path string) error
 }
 
-func (r *reshapingImporter) Import(_ context.Context, snap store.SnapshotRef) (store.Result, error) {
+func (r *reshapingImporter) Import(_ context.Context, snap store.SnapshotRef, _ store.ImportOptions) (store.Result, error) {
 	return store.Result{Built: true}, r.reshape(snap.Path)
 }
 

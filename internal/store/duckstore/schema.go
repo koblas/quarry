@@ -146,7 +146,8 @@ CREATE TABLE import_runs (
 	securities_rows BIGINT,
 	prices_rows BIGINT,
 	investment_transactions_rows BIGINT,
-	shares_checked BIGINT
+	shares_checked BIGINT,
+	drop_accepted BOOLEAN
 );
 CREATE TABLE fx_rates (
 	date DATE PRIMARY KEY,

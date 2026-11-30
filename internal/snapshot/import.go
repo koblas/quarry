@@ -38,6 +38,8 @@ type Outcome struct {
 	findingsWarning string
 	// ratesWarning is the warning for a built store whose previous exchange rates could not be carried forward.
 	ratesWarning string
+	// dropSkippedWarning is the warning for a built store whose previous store could not be read for the drop check.
+	dropSkippedWarning string
 	// fetchWarning is the warning for a built store whose exchange-rate fetch fell short; empty when it did not.
 	fetchWarning string
 	// pruneWarning is the warning for a snapshots folder auto-prune could not list, and
@@ -64,6 +66,9 @@ func (o Outcome) warnings(listWarning string) []string {
 	}
 	if o.ratesWarning != "" {
 		warnings = append(slices.Clip(warnings), o.ratesWarning)
+	}
+	if o.dropSkippedWarning != "" {
+		warnings = append(slices.Clip(warnings), o.dropSkippedWarning)
 	}
 	if o.fetchWarning != "" {
 		warnings = append(slices.Clip(warnings), o.fetchWarning)
@@ -93,6 +98,11 @@ func ratesRestartWarning(reason string) string {
 // so none of its import history, findings or exchange rates were carried.
 func combinedCarryWarning(reason string) string {
 	return "cannot carry import history, findings or exchange rates forward from the previous store (" + reason + "); all three start again with this sync"
+}
+
+// dropSkippedWarning renders the warning that the drop check could not compare with the previous store, for a reason from UnreadableReason.
+func dropSkippedWarning(reason string) string {
+	return "cannot compare this import with the previous store (" + reason + "); the drop check was skipped"
 }
 
 // fetchWarning renders the warning for a rate fetch that fell short of rates, "" when it did not.
@@ -181,7 +191,7 @@ func (s *Server) importVerified(ctx context.Context, manifest Manifest) (Outcome
 	result, err := s.importer.Import(ctx, store.SnapshotRef{
 		Path: manifest.Snapshot.Path, SHA256: manifest.Snapshot.SHA256, SchemaFingerprint: manifest.Schema.Fingerprint,
 		TakenAt: recordedTakenAt(manifest.Snapshot.TakenAt), Source: manifest.Snapshot.Source,
-	})
+	}, store.ImportOptions{AcceptDrop: s.acceptDrop})
 	if err != nil {
 		if errors.Is(err, store.ErrValidationFailed) {
 			// Populated here even though Import's own Result contract leaves it empty on a failed build.
@@ -198,7 +208,11 @@ func (s *Server) importVerified(ctx context.Context, manifest Manifest) (Outcome
 	}
 	result.Findings = finding.Classify(states, s.ignore).Counts
 	outcome := Outcome{Manifest: manifest, Store: &result}
-	outcome.historyWarning, outcome.findingsWarning, outcome.ratesWarning = carryWarnings(result, homepath.Abbreviate(s.home, s.storeProbe.Path()))
+	display := homepath.Abbreviate(s.home, s.storeProbe.Path())
+	outcome.historyWarning, outcome.findingsWarning, outcome.ratesWarning = carryWarnings(result, display)
+	if fault := result.Validation.Drop.Fault; fault != nil {
+		outcome.dropSkippedWarning = dropSkippedWarning(fault.UnreadableReason(display))
+	}
 	outcome.fetchWarning = fetchWarning(result.Rates)
 	err = s.autoPrune(ctx, &outcome)
 	return outcome, err
@@ -259,11 +273,51 @@ func (s *Server) validationFailedRefusal(manifest Manifest, v store.Validation, 
 		}
 		clauses = append(clauses, shareMismatchClause(n, v.Shares.Checked))
 	}
+	if !v.Drop.Accepted && (len(v.Drop.Tables) > 0 || v.Drop.Earliest != nil) {
+		if len(clauses) == 0 {
+			tail = dropOnlyTail(id)
+		}
+		if len(v.Drop.Tables) > 0 {
+			clauses = append(clauses, dropClause(v.Drop.Tables))
+		}
+		if e := v.Drop.Earliest; e != nil {
+			clauses = append(clauses, earliestClause(*e))
+		}
+	}
 	return causedRefusalError{
 		msg: fmt.Sprintf("validation failed: %s; %s was not changed; each difference is listed on stdout; %s",
 			strings.Join(clauses, " and "), homepath.Abbreviate(s.home, s.storeProbe.Path()), tail),
 		cause: cause,
 	}
+}
+
+// dropClause names the tables that fell by more than 10% since the previous import.
+func dropClause(tables []store.TableDrop) string {
+	names := make([]string, len(tables))
+	for i, t := range tables {
+		names[i] = t.Table
+	}
+	list := names[0]
+	if n := len(names); n > 1 {
+		list = strings.Join(names[:n-1], ", ") + " and " + names[n-1]
+	}
+	return list + " fell by more than 10% since the previous import"
+}
+
+// earliestClause names the earliest transaction date that moved more than 30 days later.
+func earliestClause(e store.EarliestDrop) string {
+	const layout = "2006-01-02"
+	if e.Now == nil {
+		return "the import has no transactions, where the previous one started " + e.Previous.Format(layout)
+	}
+	return fmt.Sprintf("the earliest transaction moved from %s to %s", e.Previous.Format(layout), e.Now.Format(layout))
+}
+
+// dropOnlyTail is the stderr tail when only the drop check failed: accept the loss from
+// this snapshot, or restore the data in Quicken.
+func dropOnlyTail(id string) string {
+	return "if that data was removed in Quicken on purpose, run quarry sync --from " + id +
+		" --accept-drop; otherwise restore it in Quicken and run quarry sync"
 }
 
 // shareOnlyTail is the stderr tail when only the share-count check failed: a

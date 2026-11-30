@@ -66,6 +66,24 @@ func Test_replace_swaps_in_a_store_that_reads_back_every_row(t *testing.T) {
 		"7 2026-03-15 12.345678")
 }
 
+func Test_replace_writes_drop_accepted_as_true_or_false_never_null(t *testing.T) {
+	t.Parallel()
+	for _, accepted := range []bool{true, false} {
+		t.Run(strconv.FormatBool(accepted), func(t *testing.T) {
+			t.Parallel()
+			st := duckstore.New(t.TempDir())
+			rows := minimalRows()
+			rows.ImportRuns[0].DropAccepted = accepted
+
+			_, err := st.Replace(t.Context(), rows)
+
+			require.NoError(t, err)
+			db := openReadOnly(t, st.Path())
+			assertScalar(t, db, "SELECT CAST(drop_accepted AS VARCHAR) FROM import_runs WHERE id = 1", strconv.FormatBool(accepted))
+		})
+	}
+}
+
 func Test_replace_stores_an_investment_transaction_with_every_nullable_column_set(t *testing.T) {
 	t.Parallel()
 	st := duckstore.New(t.TempDir())
