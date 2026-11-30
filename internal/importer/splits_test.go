@@ -58,16 +58,6 @@ func Test_import_refuses_a_split_amount_quarry_cannot_read(t *testing.T) {
 	}
 }
 
-func Test_import_skips_a_split_with_no_parent_transaction(t *testing.T) {
-	t.Parallel()
-	b := v9fixture.NewBuilder()
-	b.Entry(v9fixture.EntryRow{Amount: "0.00"})
-
-	fake, _ := importOK(t, b)
-
-	assert.Empty(t, fake.Rows.Splits)
-}
-
 func Test_import_skips_a_split_with_no_parent_whatever_its_amount(t *testing.T) {
 	t.Parallel()
 	b := v9fixture.NewBuilder()
@@ -109,20 +99,26 @@ func Test_import_skips_an_entry_whose_parent_is_a_smart_transaction(t *testing.T
 		Entity: v9fixture.EntSmartCashFlowTransaction, Account: acctPK, Amount: "1.00", PostedDate: &posted,
 	})
 	b.Entry(v9fixture.EntryRow{Parent: smartPK, Amount: "1.00"})
+	keptPK := transactionWithEntry(b, v9fixture.TransactionRow{Account: acctPK, Amount: "2.00", PostedDate: &posted})
 
 	fake, _ := importOK(t, b)
 
-	assert.Empty(t, fake.Rows.Splits)
+	require.Len(t, fake.Rows.Splits, 1)
+	assert.Equal(t, "txn-"+itoa(keptPK), fake.Rows.Splits[0].TransactionID)
 }
 
 func Test_import_skips_a_split_whose_parent_transaction_does_not_exist(t *testing.T) {
 	t.Parallel()
 	b := v9fixture.NewBuilder()
+	acctPK := newChequing(b)
+	posted := time.Date(2026, 3, 15, 0, 0, 0, 0, time.UTC)
+	keptPK := transactionWithEntry(b, v9fixture.TransactionRow{Account: acctPK, Amount: "2.00", PostedDate: &posted})
 	b.Entry(v9fixture.EntryRow{Parent: 999, Amount: "12.34"})
 
 	fake, _ := importOK(t, b)
 
-	assert.Empty(t, fake.Rows.Splits)
+	require.Len(t, fake.Rows.Splits, 1)
+	assert.Equal(t, "txn-"+itoa(keptPK), fake.Rows.Splits[0].TransactionID)
 }
 
 func Test_import_nulls_a_splits_category_it_cannot_resolve(t *testing.T) {
@@ -293,6 +289,19 @@ func Test_import_reads_the_join_table_as_written_when_the_resolver_cannot_rename
 			assert.Equal(t, []store.SplitTag{want}, fake.Rows.SplitTags)
 		})
 	}
+}
+
+func Test_import_reads_the_join_table_as_written_when_the_entity_resolver_is_nil(t *testing.T) {
+	t.Parallel()
+	b := v9fixture.NewBuilder()
+	want := taggedSplit(b)
+	fake := &fakeStore{}
+
+	_, err := importer.NewServer(importer.WithStore(fake), importer.WithEntityResolver(nil)).
+		Import(t.Context(), store.SnapshotRef{Path: snapshotPath(t, b)})
+
+	require.NoError(t, err)
+	assert.Equal(t, []store.SplitTag{want}, fake.Rows.SplitTags)
 }
 
 func Test_import_reads_split_tags_literally_when_cashflowtransactionentry_is_absent(t *testing.T) {

@@ -183,6 +183,17 @@ func Test_import_from_refuses_a_snapshot_whose_z_primarykey_cannot_be_read(t *te
 	assert.Empty(t, fake.calls)
 }
 
+func Test_sync_compares_reference_names_as_written_when_the_entity_resolver_is_nil(t *testing.T) {
+	reference := sqlschema.Schema{"ZACCOUNT": {"Z_PK", "ZNAME"}}
+
+	info, err := syncCopyAgainst(t, reference, nil)
+
+	require.NoError(t, err)
+	assert.True(t, info.Verified)
+	assert.Empty(t, info.MissingTables)
+	assert.Empty(t, info.MissingColumns)
+}
+
 func Test_sync_requires_the_columns_of_every_reference_table_that_resolves_onto_one_name(t *testing.T) {
 	reference := sqlschema.Schema{"ZA": {"ZX"}, "ZB": {"ZY"}}
 	resolve := renamer(map[string]string{"ZA": "ZC", "ZB": "ZC"})

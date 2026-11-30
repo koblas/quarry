@@ -64,15 +64,20 @@ WHERE t.Z_ENT = ? AND COALESCE(t.ZDELETIONCOUNT, 0) = 0
 ORDER BY COALESCE(t.ZENTEREDDATE, t.ZPOSTEDDATE), t.ZACCOUNT, t.Z_PK
 `
 
-// mapTransactions reads every non-deleted transactionEntity row of
-// ZTRANSACTION. A row with no account, or whose account is deleted,
-// excluded or points to no row at all, is silently skipped. A row whose
-// date or amount is missing, whose amount is stored as text or blob, has
-// more than 2 decimals beyond the snap tolerance or is too large, or whose
-// reconcile status is unmapped, is added to off and excluded.
-// A payee reference to a deleted or missing payee stores NULL. A
-// transaction is dated by its entered day (the register date), else its
-// posted day; PostedDate keeps the posted day whenever there is one.
+// rawTransaction is one ZTRANSACTION row as transactionsQuery reads it, before mapping.
+type rawTransaction struct {
+	pk              int64
+	account         sql.NullInt64
+	posted, entered sql.NullFloat64
+	amtType         string
+	amtText         sql.NullString
+	status, payee   sql.NullInt64
+	note, cheque    sql.NullString
+	excluded        bool
+}
+
+// mapTransactions reads every non-deleted transactionEntity row of ZTRANSACTION, skipping one not in an imported
+// account; a row whose fields cannot be mapped is added to off and excluded.
 func mapTransactions(
 	ctx context.Context, src Source, transactionEntity int64,
 	accounts map[int64]accountRef, existingPayees map[int64]bool, off *offenders,
@@ -81,101 +86,124 @@ func mapTransactions(
 	refs := make(map[int64]txnRef)
 
 	err := src.QueryRows(ctx, transactionsQuery, []any{transactionEntity}, func(scan func(dest ...any) error) error {
-		var pk int64
-		var account sql.NullInt64
-		var posted, entered sql.NullFloat64
-		var amtType string
-		var amtText sql.NullString
-		var status sql.NullInt64
-		var payee sql.NullInt64
-		var note, cheque sql.NullString
-		var excluded bool
-		if err := scan(&pk, &account, &posted, &entered, &amtType, &amtText, &status, &payee, &note, &cheque, &excluded); err != nil {
+		r, err := scanTransaction(scan)
+		if err != nil {
 			return err
 		}
-
-		acct, ok := accounts[account.Int64]
-		if !account.Valid || !ok {
+		if !r.account.Valid {
 			return nil
 		}
-
-		hasDate := posted.Valid || entered.Valid
-		var date time.Time
-		var dateStr string
-		if hasDate {
-			seconds := posted.Float64
-			if entered.Valid {
-				seconds = entered.Float64
-			}
-			date = coreDataToDate(seconds)
-			dateStr = date.Format(dateLayout)
-		}
-
-		if amtType == "null" {
-			if !hasDate {
-				off.add(offender{class: classMissingValue, reason: reasonTransactionNoDate(acct.Name, pk), name: acct.Name, sourceID: pk})
-				return nil
-			}
-			off.add(offender{class: classMissingValue, reason: reasonTransactionNoAmount(dateStr, acct.Name), dated: true, date: date, account: acct.Name, sourceID: pk})
-			return nil
-		}
-
-		cents, fault := parseMoney(amtType, amtText.String)
-		if fault == moneyNotANumber {
-			if hasDate {
-				off.add(offender{class: classNotANumber, reason: reasonTransactionNotANumber(dateStr, acct.Name), dated: true, date: date, account: acct.Name, sourceID: pk})
-			} else {
-				off.add(offender{class: classNotANumber, reason: reasonTransactionNotANumberNoDate(acct.Name, pk), name: acct.Name, sourceID: pk})
-			}
-			return nil
-		}
-		if !hasDate {
-			off.add(offender{class: classMissingValue, reason: reasonTransactionNoDate(acct.Name, pk), name: acct.Name, sourceID: pk})
-			return nil
-		}
-		switch fault {
-		case moneyPrecision:
-			off.add(offender{class: classTransactionPrecision, reason: reasonTransactionPrecision(dateStr, acct.Name, amtText.String), dated: true, date: date, account: acct.Name, sourceID: pk})
-			return nil
-		case moneyTooLarge:
-			off.add(offender{class: classTooLarge, reason: reasonTransactionTooLarge(dateStr, acct.Name, amtText.String), dated: true, date: date, account: acct.Name, sourceID: pk})
-			return nil
-		case moneyOK, moneyNotANumber: // moneyNotANumber returned above
-		}
-
-		statusStr, ok := reconcileStatus(status)
+		acct, ok := accounts[r.account.Int64] // a deleted, excluded or missing account was never imported
 		if !ok {
-			off.add(offender{class: classTransactionStatus, reason: reasonTransactionStatus(dateStr, acct.Name, status.Int64), dated: true, date: date, account: acct.Name, sourceID: pk})
 			return nil
 		}
-
-		id := fmt.Sprintf(transactionIDFormat, pk)
-		txn := store.Transaction{
-			ID: id, SourceID: pk, AccountID: acct.ID, Date: date,
-			Amount: cents, Currency: acct.Currency, Status: statusStr, ExcludedFromReports: excluded,
-		}
-		if posted.Valid {
-			postedDay := coreDataToDate(posted.Float64)
-			txn.PostedDate = &postedDay
-		}
-		if payee.Valid && existingPayees[payee.Int64] {
-			pid := fmt.Sprintf("payee-%d", payee.Int64)
-			txn.PayeeID = &pid
-		}
-		if note.Valid && note.String != "" {
-			memo := note.String
-			txn.Memo = &memo
-		}
-		if cheque.Valid && cheque.String != "" {
-			num := cheque.String
-			txn.ChequeNumber = &num
+		txn, ok := mapTransaction(r, acct, existingPayees, off)
+		if !ok {
+			return nil
 		}
 		rows = append(rows, txn)
-		refs[pk] = txnRef{ID: id, Date: date, AccountName: acct.Name}
+		refs[r.pk] = txnRef{ID: txn.ID, Date: txn.Date, AccountName: acct.Name}
 		return nil
 	})
 	if err != nil {
 		return nil, nil, fmt.Errorf("read transactions: %w", err)
 	}
 	return rows, refs, nil
+}
+
+// scanTransaction reads one transactionsQuery row.
+func scanTransaction(scan func(dest ...any) error) (rawTransaction, error) {
+	var r rawTransaction
+	err := scan(&r.pk, &r.account, &r.posted, &r.entered, &r.amtType, &r.amtText, &r.status, &r.payee, &r.note, &r.cheque, &r.excluded)
+	return r, err
+}
+
+// mapTransaction maps r, a row of acct, to a transaction, or adds it to off and returns false when a date, amount or
+// reconcile status cannot be mapped.
+func mapTransaction(r rawTransaction, acct accountRef, existingPayees map[int64]bool, off *offenders) (store.Transaction, bool) {
+	date, hasDate := registerDate(r)
+	cents, ok := transactionAmount(r, acct, date, hasDate, off)
+	if !ok {
+		return store.Transaction{}, false
+	}
+	status, ok := reconcileStatus(r.status)
+	if !ok {
+		off.add(offender{class: classTransactionStatus, reason: reasonTransactionStatus(date.Format(dateLayout), acct.Name, r.status.Int64), dated: true, date: date, account: acct.Name, sourceID: r.pk})
+		return store.Transaction{}, false
+	}
+	return newTransaction(r, acct, date, cents, status, existingPayees), true
+}
+
+// registerDate is r's entered day, else its posted day; false when r has neither.
+func registerDate(r rawTransaction) (time.Time, bool) {
+	switch {
+	case r.entered.Valid:
+		return coreDataToDate(r.entered.Float64), true
+	case r.posted.Valid:
+		return coreDataToDate(r.posted.Float64), true
+	}
+	return time.Time{}, false
+}
+
+// transactionAmount returns r's amount in cents, or adds r to off and returns false when it has no date, or an amount
+// that is missing, not a number, beyond the snap tolerance or too large.
+func transactionAmount(r rawTransaction, acct accountRef, date time.Time, hasDate bool, off *offenders) (int64, bool) {
+	dateStr := date.Format(dateLayout)
+	if r.amtType == "null" {
+		if !hasDate {
+			off.add(offender{class: classMissingValue, reason: reasonTransactionNoDate(acct.Name, r.pk), name: acct.Name, sourceID: r.pk})
+			return 0, false
+		}
+		off.add(offender{class: classMissingValue, reason: reasonTransactionNoAmount(dateStr, acct.Name), dated: true, date: date, account: acct.Name, sourceID: r.pk})
+		return 0, false
+	}
+
+	cents, fault := parseMoney(r.amtType, r.amtText.String)
+	if fault == moneyNotANumber {
+		if hasDate {
+			off.add(offender{class: classNotANumber, reason: reasonTransactionNotANumber(dateStr, acct.Name), dated: true, date: date, account: acct.Name, sourceID: r.pk})
+		} else {
+			off.add(offender{class: classNotANumber, reason: reasonTransactionNotANumberNoDate(acct.Name, r.pk), name: acct.Name, sourceID: r.pk})
+		}
+		return 0, false
+	}
+	if !hasDate {
+		off.add(offender{class: classMissingValue, reason: reasonTransactionNoDate(acct.Name, r.pk), name: acct.Name, sourceID: r.pk})
+		return 0, false
+	}
+	switch fault {
+	case moneyPrecision:
+		off.add(offender{class: classTransactionPrecision, reason: reasonTransactionPrecision(dateStr, acct.Name, r.amtText.String), dated: true, date: date, account: acct.Name, sourceID: r.pk})
+		return 0, false
+	case moneyTooLarge:
+		off.add(offender{class: classTooLarge, reason: reasonTransactionTooLarge(dateStr, acct.Name, r.amtText.String), dated: true, date: date, account: acct.Name, sourceID: r.pk})
+		return 0, false
+	case moneyOK, moneyNotANumber: // moneyNotANumber returned above
+	}
+	return cents, true
+}
+
+// newTransaction builds the transaction for r, a row of acct already dated and parsed.
+func newTransaction(r rawTransaction, acct accountRef, date time.Time, cents int64, status string, existingPayees map[int64]bool) store.Transaction {
+	txn := store.Transaction{
+		ID: fmt.Sprintf(transactionIDFormat, r.pk), SourceID: r.pk, AccountID: acct.ID, Date: date,
+		Amount: cents, Currency: acct.Currency, Status: status, ExcludedFromReports: r.excluded,
+	}
+	if r.posted.Valid {
+		postedDay := coreDataToDate(r.posted.Float64)
+		txn.PostedDate = &postedDay
+	}
+	if r.payee.Valid && existingPayees[r.payee.Int64] { // a deleted or missing payee stores NULL
+		pid := fmt.Sprintf("payee-%d", r.payee.Int64)
+		txn.PayeeID = &pid
+	}
+	if r.note.Valid && r.note.String != "" {
+		memo := r.note.String
+		txn.Memo = &memo
+	}
+	if r.cheque.Valid && r.cheque.String != "" {
+		num := r.cheque.String
+		txn.ChequeNumber = &num
+	}
+	return txn
 }
